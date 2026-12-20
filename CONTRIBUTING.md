@@ -1,6 +1,6 @@
-# Contributing to Tactile
+﻿# Contributing to Tactile
 
-Contributions are welcome — especially new device definitions, HID++ 2.0 feature mappings, Linux backend improvements, and UI polish.
+Contributions are welcome: especially new device definitions, HID++ 2.0 feature mappings, Linux backend improvements, and UI polish.
 
 ## Adding a New Logitech Device
 

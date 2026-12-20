@@ -67,10 +67,62 @@ impl Default for AppSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HeadsetConfig {
+    pub eq_preset: String,
+    pub eq_bands: Vec<i8>,
+    pub sidetone: u8,
+    pub mic_gain: u8,
+    pub mic_mute: bool,
+    pub noise_gate: bool,
+    pub surround: bool,
+    pub lighting_mode: String,
+    pub lighting_color: String,
+    pub auto_off_minutes: u8,
+}
+
+impl Default for HeadsetConfig {
+    fn default() -> Self {
+        Self {
+            eq_preset: "flat".into(),
+            eq_bands: vec![0, 0, 0, 0, 0],
+            sidetone: 0,
+            mic_gain: 70,
+            mic_mute: false,
+            noise_gate: true,
+            surround: false,
+            lighting_mode: "fixed".into(),
+            lighting_color: "#E61919".into(),
+            auto_off_minutes: 30,
+        }
+    }
+}
+
+impl HeadsetConfig {
+    pub fn sanitize(&mut self) {
+        self.eq_bands.resize(5, 0);
+        for b in &mut self.eq_bands {
+            *b = (*b).clamp(-12, 12);
+        }
+        self.sidetone = self.sidetone.min(100);
+        self.mic_gain = self.mic_gain.min(100);
+        self.auto_off_minutes = self.auto_off_minutes.min(120);
+        if !matches!(self.lighting_mode.as_str(), "fixed" | "breathing" | "cycle" | "off") {
+            self.lighting_mode = "fixed".into();
+        }
+        if crate::hid_backend::parse_hex_rgb(&self.lighting_color).is_err() {
+            self.lighting_color = "#E61919".into();
+        }
+        self.eq_preset = self.eq_preset.chars().take(32).collect();
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppStore {
     pub active_profile_id: String,
     pub profiles: Vec<ProfileRecord>,
     pub device_configs: HashMap<String, DeviceConfig>,
+    #[serde(default)]
+    pub headset_configs: HashMap<String, HeadsetConfig>,
     pub active_input_preset: Option<String>,
     pub active_output_preset: Option<String>,
     #[serde(default)]
@@ -118,6 +170,7 @@ impl Default for AppStore {
                 },
             ],
             device_configs,
+            headset_configs: HashMap::new(),
             active_input_preset: Some("blue-voice-broadcast".into()),
             active_output_preset: Some("flat-bypass".into()),
             tray: TraySettings::default(),
@@ -132,6 +185,10 @@ impl AppStore {
             self.profiles = AppStore::default().profiles;
         }
         self.profiles.truncate(64);
+        self.headset_configs.retain(|k, _| k.len() <= 64);
+        for hc in self.headset_configs.values_mut() {
+            hc.sanitize();
+        }
         for p in &mut self.profiles {
             p.name = p.name.trim().chars().take(64).collect();
             if p.name.is_empty() {

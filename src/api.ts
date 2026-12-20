@@ -5,6 +5,7 @@ import type {
   AppSettings,
   DeviceConfig,
   DeviceSummary,
+  HeadsetConfig,
   ProfileRecord,
   SystemBackends,
   TraySettings,
@@ -289,6 +290,33 @@ export async function openMainTab(tab: string): Promise<void> {
 export async function quitApp(): Promise<void> {
   if (isTauri) await invoke("quit_app");
 }
+
+export async function getHeadsetConfig(deviceId: string): Promise<HeadsetConfig> {
+  if (isTauri) return invoke<HeadsetConfig>("get_headset_config", { deviceId });
+  return { ...mockHeadset };
+}
+
+export async function setHeadsetConfig(
+  deviceId: string,
+  config: HeadsetConfig
+): Promise<HeadsetConfig> {
+  if (isTauri) return invoke<HeadsetConfig>("set_headset_config", { deviceId, config });
+  mockHeadset = { ...config };
+  return { ...mockHeadset };
+}
+
+let mockHeadset: HeadsetConfig = {
+  eq_preset: "flat",
+  eq_bands: [0, 0, 0, 0, 0],
+  sidetone: 0,
+  mic_gain: 70,
+  mic_mute: false,
+  noise_gate: true,
+  surround: false,
+  lighting_mode: "fixed",
+  lighting_color: "#E61919",
+  auto_off_minutes: 30,
+};
 
 export async function checkUpdates(): Promise<UpdateInfo> {
   if (isTauri) return invoke<UpdateInfo>("check_updates");

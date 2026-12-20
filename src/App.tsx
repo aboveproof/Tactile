@@ -28,6 +28,7 @@ import {
 } from "./api";
 import { CustomSelect } from "./components/CustomSelect";
 import { HardwareStage } from "./components/HardwareStage";
+import { HeadsetView } from "./components/HeadsetView";
 import { NumberStepper } from "./components/NumberStepper";
 import { ToolsView } from "./components/ToolsView";
 import {
@@ -263,6 +264,11 @@ export default function App() {
       }
     };
     window.addEventListener("keydown", onGlobalKey);
+    const onRejection = (e: PromiseRejectionEvent) => {
+      e.preventDefault();
+      notify(`Error: ${e.reason instanceof Error ? e.reason.message : String(e.reason)}`);
+    };
+    window.addEventListener("unhandledrejection", onRejection);
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
@@ -281,6 +287,7 @@ export default function App() {
     return () => {
       cancelled = true;
       window.removeEventListener("keydown", onGlobalKey);
+      window.removeEventListener("unhandledrejection", onRejection);
       if (unlisten) unlisten();
     };
   }, []);
@@ -587,18 +594,10 @@ export default function App() {
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        if (dev.kind === "headset") setNav("audio");
-                        else void openDevice(dev);
-                      }
-                    }}
-                    onClick={() => {
-                      if (dev.kind === "headset") {
-                        setNav("audio");
-                        notify(`${dev.name} audio controls`);
-                      } else {
                         void openDevice(dev);
                       }
                     }}
+                    onClick={() => void openDevice(dev)}
                     className="group bg-[#111113] border border-[#222226] hover:border-[#3E3E48] hover:bg-[#141418] rounded-xl transition-colors p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
                   >
                     <div className="flex items-start justify-between border-b border-[#222226] pb-3">
@@ -692,8 +691,17 @@ export default function App() {
           </div>
         )}
 
+        {/* HEADSET EDITOR */}
+        {nav === "devices" && selectedDevice && selectedDevice.kind === "headset" && (
+          <HeadsetView
+            device={selectedDevice}
+            onBack={() => setSelectedDevice(null)}
+            notify={notify}
+          />
+        )}
+
         {/* DEVICE EDITOR */}
-        {nav === "devices" && selectedDevice && config && (
+        {nav === "devices" && selectedDevice && selectedDevice.kind !== "headset" && config && (
           <div className="max-w-6xl mx-auto p-8">
             {/* Device Header Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222226] pb-4 mb-6">

@@ -9,6 +9,7 @@ import "@fontsource/ibm-plex-mono/500.css";
 import "@fontsource/ibm-plex-mono/600.css";
 import App from "./App";
 import { TrayPopup } from "./TrayPopup";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
 
 const isTrayView =
@@ -16,5 +17,7 @@ const isTrayView =
   new URLSearchParams(window.location.search).get("view") === "tray";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>{isTrayView ? <TrayPopup /> : <App />}</React.StrictMode>
+  <React.StrictMode>
+    <ErrorBoundary>{isTrayView ? <TrayPopup /> : <App />}</ErrorBoundary>
+  </React.StrictMode>
 );

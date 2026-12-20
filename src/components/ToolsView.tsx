@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+﻿import React, { useEffect, useRef, useState } from "react";
 import { CustomSelect } from "./CustomSelect";
 import { NumberStepper } from "./NumberStepper";
 
@@ -279,7 +279,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
                 <div className="flex items-center gap-5 font-mono text-[11px] tabular">
                   <span className="text-[#9A9AA6]">{st.count} clicks</span>
                   <span className="text-[#9A9AA6]">
-                    min {st.minIntervalMs !== null ? `${st.minIntervalMs}ms` : "—"}
+                    min {st.minIntervalMs !== null ? `${st.minIntervalMs}ms` : "n/a"}
                   </span>
                   <span className={st.faults > 0 ? "text-[#E61919] font-semibold" : "text-[#8C8C96]"}>
                     {st.faults > 0 ? `${st.faults} bounce` : "OK"}
@@ -358,13 +358,13 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
           <div className="bg-[#0B0B0C] p-4">
             <dt className="text-[11px] text-[#8C8C96]">cm / 360°</dt>
             <dd className="text-lg font-semibold text-[#F2F2F5] mt-1">
-              {Number.isFinite(cmPer360) ? cmPer360.toFixed(2) : "—"} cm
+              {Number.isFinite(cmPer360) ? cmPer360.toFixed(2) : "n/a"} cm
             </dd>
           </div>
           <div className="bg-[#0B0B0C] p-4">
             <dt className="text-[11px] text-[#8C8C96]">in / 360°</dt>
             <dd className="text-lg font-semibold text-[#F2F2F5] mt-1">
-              {Number.isFinite(inchesPer360) ? inchesPer360.toFixed(2) : "—"} in
+              {Number.isFinite(inchesPer360) ? inchesPer360.toFixed(2) : "n/a"} in
             </dd>
           </div>
         </dl>

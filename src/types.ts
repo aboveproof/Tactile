@@ -92,6 +92,19 @@ export interface AppSettings {
   auto_check_updates: boolean;
 }
 
+export interface HeadsetConfig {
+  eq_preset: string;
+  eq_bands: number[];
+  sidetone: number;
+  mic_gain: number;
+  mic_mute: boolean;
+  noise_gate: boolean;
+  surround: boolean;
+  lighting_mode: string;
+  lighting_color: string;
+  auto_off_minutes: number;
+}
+
 export interface UpdateInfo {
   current_version: string;
   latest_version: string;

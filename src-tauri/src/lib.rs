@@ -14,7 +14,9 @@ use linux_backends::{
     AudioStatus, RatbagStatus,
 };
 use openrgb::{probe_openrgb, validate_openrgb_target, OpenRgbStatus};
-use profiles::{load_store, save_store, AppSettings, AppStore, ProfileRecord, TraySettings};
+use profiles::{
+    load_store, save_store, AppSettings, AppStore, HeadsetConfig, ProfileRecord, TraySettings,
+};
 use updater::{check_for_updates, open_tactile_url, UpdateInfo};
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
@@ -651,6 +653,27 @@ fn open_main_tab(tab: String, app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn get_headset_config(device_id: String, state: State<SharedState>) -> HeadsetConfig {
+    let id: String = device_id.chars().take(64).collect();
+    let mut store = state.lock_store();
+    store.headset_configs.entry(id).or_default().clone()
+}
+
+#[tauri::command]
+fn set_headset_config(
+    device_id: String,
+    mut config: HeadsetConfig,
+    state: State<SharedState>,
+) -> Result<HeadsetConfig, String> {
+    config.sanitize();
+    let id: String = device_id.chars().take(64).collect();
+    let mut store = state.lock_store();
+    store.headset_configs.insert(id, config.clone());
+    save_store(&store)?;
+    Ok(config)
+}
+
+#[tauri::command]
 fn check_updates() -> UpdateInfo {
     check_for_updates()
 }
@@ -845,6 +868,8 @@ pub fn run() {
             quit_app,
             check_updates,
             open_release_url,
+            get_headset_config,
+            set_headset_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tactile");
