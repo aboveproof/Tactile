@@ -1,0 +1,100 @@
+export interface DeviceSummary {
+  id: string;
+  name: string;
+  vendor: string;
+  product_id: number;
+  vendor_id: number;
+  kind: "mouse" | "keyboard" | "headset" | string;
+  backend: "hid++" | "ratbagd" | "demo" | string;
+  connected: boolean;
+  wireless: boolean;
+  battery_percent: number | null;
+  onboard_mode: boolean;
+  active_dpi: number;
+  polling_rate: number;
+  rgb_enabled: boolean;
+  rgb_color: string;
+}
+
+export interface ButtonMapping {
+  id: number;
+  cid: number;
+  label: string;
+  action: string;
+}
+
+export interface DeviceConfig {
+  device_id: string;
+  name: string;
+  dpi_stages: number[];
+  active_stage: number;
+  polling_rate: number;
+  onboard_mode: boolean;
+  onboard_slot: number;
+  rgb_enabled: boolean;
+  rgb_mode: "fixed" | "breathing" | "cycle" | "off" | string;
+  rgb_color: string;
+  rgb_brightness: number;
+  buttons: ButtonMapping[];
+}
+
+export interface ActionResult {
+  ok: boolean;
+  message: string;
+  hardware_applied: boolean;
+  config: DeviceConfig | null;
+}
+
+export interface ProfileRecord {
+  id: string;
+  name: string;
+  app_match: string | null;
+  locked_dpi: number | null;
+  disable_dpi_buttons: boolean;
+  polling_rate: number;
+  rgb_color: string;
+}
+
+export interface AudioPreset {
+  id: string;
+  name: string;
+  category: "input" | "output" | string;
+  description: string;
+  easyeffects_name: string;
+}
+
+export interface AudioStatus {
+  os: string;
+  pipewire_available: boolean;
+  easyeffects_available: boolean;
+  active_input_preset: string | null;
+  active_output_preset: string | null;
+  default_sink: string | null;
+  default_source: string | null;
+  presets: AudioPreset[];
+}
+
+export interface TraySettings {
+  close_to_tray: boolean;
+  start_minimized: boolean;
+  show_tray_icon: boolean;
+}
+
+export interface AppSettings {
+  auto_switch_profiles: boolean;
+  launch_at_login: boolean;
+  prefer_onboard_memory: boolean;
+  dpi_step: number;
+  default_polling_rate: number;
+  low_battery_threshold: number;
+  openrgb_host: string;
+  openrgb_port: number;
+}
+
+export interface SystemBackends {
+  os: string;
+  hidpp_ready: boolean;
+  ratbag: { available: boolean; devices: string[] };
+  openrgb: { connected: boolean; endpoint: string; controller_count: number; message: string };
+  audio: AudioStatus;
+}

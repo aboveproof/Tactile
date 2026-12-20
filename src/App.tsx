@@ -1,0 +1,1352 @@
+import React, { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import {
+  applyDpiConfig,
+  deleteProfile,
+  exportStoreJson,
+  getAppSettings,
+  getDeviceConfig,
+  getProfiles,
+  getSystemBackends,
+  getTraySettings,
+  importStoreJson,
+  listDevices,
+  saveProfile,
+  selectAudioPreset,
+  selectProfile,
+  setAppSettings,
+  setButtonMapping,
+  setOnboardMode,
+  setPollingRate,
+  setRgbConfig,
+  setTraySettings,
+  windowClose,
+  windowMinimize,
+  windowToggleMaximize,
+} from "./api";
+import { CustomSelect } from "./components/CustomSelect";
+import { HardwareStage } from "./components/HardwareStage";
+import { ToolsView } from "./components/ToolsView";
+import {
+  IconArrowLeft,
+  IconBan,
+  IconCrosshair,
+  IconLed,
+  IconLock,
+  IconOnboardChip,
+  IconRefresh,
+  IconTactileMark,
+  IconWaveform,
+  IconWinClose,
+  IconWinMaximize,
+  IconWinMinimize,
+} from "./components/Icons";
+import type {
+  AppSettings,
+  DeviceConfig,
+  DeviceSummary,
+  ProfileRecord,
+  SystemBackends,
+  TraySettings,
+} from "./types";
+
+type NavTab = "devices" | "profiles" | "tools" | "audio" | "rgb" | "system";
+type DeviceSubTab = "assignments" | "sensitivity" | "lighting";
+
+const ACTION_OPTIONS: { value: string; label: string }[] = [
+  { value: "disabled", label: "DISABLED" },
+  { value: "left_click", label: "LEFT CLICK" },
+  { value: "right_click", label: "RIGHT CLICK" },
+  { value: "middle_click", label: "MIDDLE CLICK" },
+  { value: "back", label: "MOUSE 4 / BACK" },
+  { value: "forward", label: "MOUSE 5 / FWD" },
+  { value: "dpi_up", label: "DPI UP" },
+  { value: "dpi_down", label: "DPI DOWN" },
+  { value: "dpi_shift", label: "DPI SHIFT" },
+  { value: "profile_cycle", label: "CYCLE PROFILE" },
+  { value: "scroll_left", label: "SCROLL LEFT" },
+  { value: "scroll_right", label: "SCROLL RIGHT" },
+];
+
+const POLLING_RATES = [125, 250, 500, 1000];
+const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
+
+export default function App() {
+  const [nav, setNav] = useState<NavTab>("devices");
+  const [devices, setDevices] = useState<DeviceSummary[]>([]);
+  const [selectedDevice, setSelectedDevice] = useState<DeviceSummary | null>(null);
+  const [deviceSubTab, setDeviceSubTab] = useState<DeviceSubTab>("assignments");
+  const [config, setConfig] = useState<DeviceConfig | null>(null);
+  const [selectedButtonId, setSelectedButtonId] = useState<number>(7);
+  const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
+  const [activeProfileId, setActiveProfileId] = useState<string>("desktop-default");
+  const [backends, setBackends] = useState<SystemBackends | null>(null);
+  const [traySettings, setTrayState] = useState<TraySettings>({
+    close_to_tray: true,
+    start_minimized: false,
+    show_tray_icon: true,
+  });
+  const [appSettings, setAppState] = useState<AppSettings>({
+    auto_switch_profiles: true,
+    launch_at_login: false,
+    prefer_onboard_memory: true,
+    dpi_step: 50,
+    default_polling_rate: 1000,
+    low_battery_threshold: 15,
+    openrgb_host: "127.0.0.1",
+    openrgb_port: 6742,
+  });
+  const [statusLine, setStatusLine] = useState<string>("READY");
+  const [newProfileName, setNewProfileName] = useState("");
+  const [newProfileApp, setNewProfileApp] = useState("");
+
+  const notify = (msg: string) => {
+    setStatusLine(msg.toUpperCase());
+  };
+
+  const refreshAll = async () => {
+    const [devs, [actId, profs], sys, tray, settings] = await Promise.all([
+      listDevices(),
+      getProfiles(),
+      getSystemBackends(),
+      getTraySettings(),
+      getAppSettings(),
+    ]);
+    setDevices(devs);
+    setActiveProfileId(actId);
+    setProfiles(profs);
+    setBackends(sys);
+    setTrayState(tray);
+    setAppState(settings);
+  };
+
+  const updateTraySetting = async (patch: Partial<TraySettings>) => {
+    const next = { ...traySettings, ...patch };
+    const saved = await setTraySettings(next);
+    setTrayState(saved);
+    notify("Tray settings updated");
+  };
+
+  const updateAppSetting = async (patch: Partial<AppSettings>) => {
+    const next = { ...appSettings, ...patch };
+    const saved = await setAppSettings(next);
+    setAppState(saved);
+    notify("Settings saved");
+    if (patch.openrgb_host !== undefined || patch.openrgb_port !== undefined) {
+      await refreshAll();
+    }
+  };
+
+  const handleExportConfig = async () => {
+    const raw = await exportStoreJson();
+    const blob = new Blob([raw], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "tactile-config.json";
+    a.click();
+    URL.revokeObjectURL(url);
+    notify("Exported tactile-config.json");
+  };
+
+  const handleImportConfig = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const msg = await importStoreJson(text);
+      await refreshAll();
+      notify(msg);
+    } catch (err) {
+      notify(`Import failed: ${String(err)}`);
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  useEffect(() => {
+    void refreshAll();
+    let unlisten: (() => void) | undefined;
+    if ("__TAURI_INTERNALS__" in window) {
+      listen<string>("navigate-tab", (e) => {
+        const tab = e.payload as NavTab;
+        if (["devices", "profiles", "tools", "audio", "rgb", "system"].includes(tab)) {
+          setNav(tab);
+          if (tab !== "devices") setSelectedDevice(null);
+        }
+        void refreshAll();
+      }).then((fn) => {
+        unlisten = fn;
+      });
+    }
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
+  const openDevice = async (dev: DeviceSummary) => {
+    setSelectedDevice(dev);
+    const cfg = await getDeviceConfig(dev.id, dev.name);
+    setConfig(cfg);
+    setSelectedButtonId(7);
+    notify(`${dev.name} LOADED`);
+  };
+
+  const handleLock800Dpi = async () => {
+    if (!config) return;
+    const res = await applyDpiConfig(config.device_id, [800], 0);
+    if (res.config) setConfig(res.config);
+    notify(res.message);
+    await refreshAll();
+  };
+
+  const handleDisableDpiButtons = async () => {
+    if (!config) return;
+    let latest = config;
+    for (const btn of config.buttons) {
+      if (btn.id === 5 || btn.id === 6 || btn.id === 7) {
+        const res = await setButtonMapping(config.device_id, btn.id, "disabled");
+        if (res.config) latest = res.config;
+      }
+    }
+    setConfig(latest);
+    notify("DPI UP / DOWN / SHIFT DISABLED");
+    await refreshAll();
+  };
+
+  const handleDpiChange = async (stageIndex: number, value: number) => {
+    if (!config) return;
+    const stages = [...config.dpi_stages];
+    stages[stageIndex] = value;
+    const res = await applyDpiConfig(config.device_id, stages, stageIndex);
+    if (res.config) setConfig(res.config);
+    notify(res.message);
+    await refreshAll();
+  };
+
+  const handleAddStage = async () => {
+    if (!config || config.dpi_stages.length >= 5) return;
+    const next = Math.min(25600, (config.dpi_stages[config.dpi_stages.length - 1] || 800) + 400);
+    const stages = [...config.dpi_stages, next];
+    const res = await applyDpiConfig(config.device_id, stages, stages.length - 1);
+    if (res.config) setConfig(res.config);
+  };
+
+  const handleRemoveStage = async (idx: number) => {
+    if (!config || config.dpi_stages.length <= 1) return;
+    const stages = config.dpi_stages.filter((_, i) => i !== idx);
+    const active = Math.min(config.active_stage, stages.length - 1);
+    const res = await applyDpiConfig(config.device_id, stages, active);
+    if (res.config) setConfig(res.config);
+  };
+
+  const handlePollingRate = async (rate: number) => {
+    if (!config) return;
+    const res = await setPollingRate(config.device_id, rate);
+    if (res.config) setConfig(res.config);
+    notify(res.message);
+    await refreshAll();
+  };
+
+  const handleButtonAction = async (buttonId: number, action: string) => {
+    if (!config) return;
+    const res = await setButtonMapping(config.device_id, buttonId, action);
+    if (res.config) setConfig(res.config);
+    notify(res.message);
+  };
+
+  const handleOnboardToggle = async (devId: string, enabled: boolean, slot: number) => {
+    const res = await setOnboardMode(devId, enabled, slot);
+    if (res.config && config?.device_id === devId) setConfig(res.config);
+    notify(res.message);
+    await refreshAll();
+  };
+
+  const handleRgbUpdate = async (
+    devId: string,
+    enabled: boolean,
+    mode: string,
+    color: string,
+    brightness: number
+  ) => {
+    const res = await setRgbConfig(devId, enabled, mode, color, brightness);
+    if (res.config && config?.device_id === devId) setConfig(res.config);
+    notify(res.message);
+    await refreshAll();
+  };
+
+  const handleCreateProfile = async () => {
+    const trimmed = newProfileName.trim();
+    if (!trimmed) return;
+    const id = trimmed.toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-" + Date.now().toString().slice(-3);
+    const updated = await saveProfile({
+      id,
+      name: trimmed,
+      app_match: newProfileApp.trim() || null,
+      locked_dpi: 800,
+      disable_dpi_buttons: true,
+      polling_rate: 1000,
+      rgb_color: "#FFFFFF",
+    });
+    setProfiles(updated);
+    setNewProfileName("");
+    setNewProfileApp("");
+    notify(`PROFILE CREATED: ${trimmed}`);
+  };
+
+  const selectedButton = config?.buttons.find((b) => b.id === selectedButtonId) ?? null;
+
+  return (
+    <div className="flex flex-col h-screen bg-[#0B0B0C] text-[#ECECEF] border border-[#1E1E23]">
+      {/* Integrated Frameless Titlebar + Navigation */}
+      <header className="h-12 shrink-0 border-b border-[#222226] bg-[#0E0E10] pl-5 flex items-center justify-between select-none">
+        <div className="flex items-center h-full">
+          <button
+            type="button"
+            onClick={() => {
+              setNav("devices");
+              setSelectedDevice(null);
+            }}
+            className="flex items-center gap-2.5 pr-6 h-full border-r border-[#222226] active:opacity-80"
+          >
+            <IconTactileMark className="w-5 h-5 text-[#F2F2F5]" />
+            <span className="text-[13px] font-semibold tracking-[0.06em] uppercase text-[#F2F2F5]">
+              Tactile
+            </span>
+          </button>
+
+          <nav className="flex items-center h-full">
+            {(
+              [
+                ["devices", "Devices"],
+                ["profiles", "Profiles"],
+                ["tools", "Tools"],
+                ["audio", "Audio"],
+                ["rgb", "OpenRGB"],
+                ["system", "Settings"],
+              ] as [NavTab, string][]
+            ).map(([key, label]) => {
+              const active = nav === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => {
+                    setNav(key);
+                    if (key !== "devices") setSelectedDevice(null);
+                  }}
+                  className={`relative h-full px-4 text-[13px] font-medium border-r border-[#222226] transition-colors ${
+                    active
+                      ? "bg-[#161619] text-[#F2F2F5]"
+                      : "text-[#9A9AA6] hover:text-[#F2F2F5] hover:bg-[#131316]"
+                  }`}
+                >
+                  {label}
+                  {active && (
+                    <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#E61919]" />
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Window Drag Region */}
+        <div data-tauri-drag-region className="flex-1 h-full" />
+
+        <div className="flex items-center h-full">
+          <div className="flex items-center gap-2.5 pr-4">
+            <CustomSelect
+              ariaLabel="Active Profile"
+              value={activeProfileId}
+              options={profiles.map((p) => ({
+                value: p.id,
+                label: p.name,
+                meta: p.locked_dpi ? `${p.locked_dpi} DPI` : undefined,
+              }))}
+              onChange={async (val) => {
+                await selectProfile(val);
+                setActiveProfileId(val);
+                notify("ACTIVE PROFILE UPDATED");
+              }}
+            />
+
+            <button
+              type="button"
+              onClick={refreshAll}
+              title="Rescan USB hardware"
+              className="h-8 w-8 flex items-center justify-center border border-[#222226] bg-[#111113] text-[#86868F] hover:text-[#ECECEF] hover:border-[#3A3A44] active:scale-95 transition-transform"
+            >
+              <IconRefresh className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Custom Frameless Window Controls */}
+          <div className="flex items-center h-full border-l border-[#222226]">
+            <button
+              type="button"
+              onClick={() => void windowMinimize()}
+              title="Minimize"
+              className="h-full w-11 flex items-center justify-center text-[#86868F] hover:text-[#ECECEF] hover:bg-[#18181D] transition-colors"
+            >
+              <IconWinMinimize />
+            </button>
+            <button
+              type="button"
+              onClick={() => void windowToggleMaximize()}
+              title="Maximize"
+              className="h-full w-11 flex items-center justify-center text-[#86868F] hover:text-[#ECECEF] hover:bg-[#18181D] transition-colors"
+            >
+              <IconWinMaximize />
+            </button>
+            <button
+              type="button"
+              onClick={() => void windowClose()}
+              title={traySettings.close_to_tray ? "Hide to System Tray" : "Close"}
+              className="h-full w-11 flex items-center justify-center text-[#86868F] hover:text-[#ECECEF] hover:bg-[#E61919] transition-colors"
+            >
+              <IconWinClose />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Viewport */}
+      <main className="flex-1 overflow-y-auto flex flex-col">
+        {/* DEVICES INDEX */}
+        {nav === "devices" && !selectedDevice && (
+          <div className="flex-1 flex flex-col max-w-6xl w-full mx-auto p-8">
+            <div className="flex items-end justify-between border-b border-[#222226] pb-4 mb-8">
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96] mb-1">
+                  Hardware Inventory
+                </p>
+                <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[#F2F2F5]">
+                  Devices
+                </h1>
+              </div>
+              <dl className="flex items-center gap-6 font-mono text-xs text-[#9A9AA6] tabular">
+                <div>
+                  <dt className="inline text-[#787884] mr-2">OS</dt>
+                  <dd className="inline text-[#F2F2F5] uppercase">{backends?.os ?? "..."}</dd>
+                </div>
+                <div className="border-l border-[#222226] pl-6">
+                  <dt className="inline text-[#787884] mr-2">BUS</dt>
+                  <dd className="inline text-[#F2F2F5]">HID++ 2.0</dd>
+                </div>
+                <div className="border-l border-[#222226] pl-6">
+                  <dt className="inline text-[#787884] mr-2">UNITS</dt>
+                  <dd className="inline text-[#F2F2F5]">{String(devices.length).padStart(2, "0")}</dd>
+                </div>
+              </dl>
+            </div>
+
+            <div
+              className={
+                devices.length === 1
+                  ? "flex-1 flex items-center justify-center"
+                  : devices.length === 2
+                  ? "flex-1 flex items-center justify-center"
+                  : ""
+              }
+            >
+              <div
+                className={
+                  devices.length === 1
+                    ? "w-full max-w-[380px]"
+                    : devices.length === 2
+                    ? "grid grid-cols-1 sm:grid-cols-2 gap-6 w-full max-w-[780px]"
+                    : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 w-full"
+                }
+              >
+                {devices.map((dev) => (
+                  <div
+                    key={dev.id}
+                    onClick={() => openDevice(dev)}
+                    className="group bg-[#111113] border border-[#222226] hover:border-[#3A3A44] hover:bg-[#141418] transition-colors p-6 flex flex-col justify-between cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between border-b border-[#222226] pb-3">
+                      <div>
+                        <h2 className="text-base font-semibold tracking-[-0.01em] uppercase">
+                          {dev.name}
+                        </h2>
+                        <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#6E6E78] mt-1 tabular">
+                          {dev.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
+                          {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} /{" "}
+                          {dev.connected ? "USB LIVE" : "OFFLINE PREVIEW"}
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-block w-2 h-2 mt-1.5 ${
+                          dev.connected ? "bg-[#ECECEF]" : "bg-[#E61919]"
+                        }`}
+                        title={dev.connected ? "Connected over USB" : "Demo preview"}
+                      />
+                    </div>
+
+                    <div className="py-6">
+                      <HardwareStage
+                        compact
+                        deviceName={dev.name}
+                        productId={dev.product_id}
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between pt-3 border-t border-[#222226]">
+                      <div className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#86868F] tabular">
+                        <span className="text-[#ECECEF] font-semibold">{dev.active_dpi}</span> DPI
+                        <span className="mx-2 text-[#32323A]">/</span>
+                        <span className="text-[#ECECEF] font-semibold">{dev.polling_rate}</span> HZ
+                      </div>
+
+                      <div
+                        className="flex items-center gap-1"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRgbUpdate(dev.id, !dev.rgb_enabled, "fixed", dev.rgb_color, 80)
+                          }
+                          title={dev.rgb_enabled ? "Lighting: ON" : "Lighting: OFF"}
+                          className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
+                            dev.rgb_enabled
+                              ? "border-[#ECECEF] bg-[#ECECEF] text-[#0B0B0C]"
+                              : "border-[#222226] bg-[#0B0B0C] text-[#6E6E78] hover:text-[#ECECEF]"
+                          }`}
+                        >
+                          <IconLed className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOnboardToggle(dev.id, !dev.onboard_mode, 1)}
+                          title={dev.onboard_mode ? "Onboard Memory: ON" : "Onboard Memory: OFF"}
+                          className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
+                            dev.onboard_mode
+                              ? "border-[#E61919] bg-[#E61919] text-[#ECECEF]"
+                              : "border-[#222226] bg-[#0B0B0C] text-[#6E6E78] hover:text-[#ECECEF]"
+                          }`}
+                        >
+                          <IconOnboardChip className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* DEVICE EDITOR */}
+        {nav === "devices" && selectedDevice && config && (
+          <div className="max-w-6xl mx-auto p-8">
+            {/* Device Header Bar */}
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222226] pb-4 mb-6">
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDevice(null)}
+                  className="h-8 px-3 border border-[#222226] bg-[#111113] hover:border-[#ECECEF] font-mono text-[11px] uppercase tracking-[0.08em] inline-flex items-center gap-2 active:scale-95 transition-transform"
+                >
+                  <IconArrowLeft className="w-3.5 h-3.5" />
+                  INDEX
+                </button>
+                <div>
+                  <h1 className="text-xl font-semibold tracking-[-0.02em] uppercase">
+                    {selectedDevice.name}
+                  </h1>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] tabular">
+                    USB {selectedDevice.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
+                    {selectedDevice.product_id.toString(16).toUpperCase().padStart(4, "0")} /{" "}
+                    {config.onboard_mode ? `ONBOARD SLOT 0${config.onboard_slot}` : "HOST MODE"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleLock800Dpi}
+                  className="h-8 px-3.5 bg-[#ECECEF] text-[#0B0B0C] hover:bg-white font-mono text-[11px] font-semibold uppercase tracking-[0.06em] inline-flex items-center gap-2 active:scale-[0.98] transition-transform"
+                >
+                  <IconLock className="w-3.5 h-3.5" />
+                  LOCK 800 DPI
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDisableDpiButtons}
+                  className="h-8 px-3.5 border border-[#E61919] bg-[#1A0D0E] text-[#ECECEF] hover:bg-[#E61919] font-mono text-[11px] font-semibold uppercase tracking-[0.06em] inline-flex items-center gap-2 active:scale-[0.98] transition-colors"
+                >
+                  <IconBan className="w-3.5 h-3.5" />
+                  DISABLE DPI BUTTONS
+                </button>
+              </div>
+            </div>
+
+            {/* Sub-Navigation */}
+            <div className="flex border-b border-[#222226] mb-6">
+              {(
+                [
+                  ["assignments", "01 / ASSIGNMENTS"],
+                  ["sensitivity", "02 / DPI & ONBOARD"],
+                  ["lighting", "03 / LIGHTING"],
+                ] as [DeviceSubTab, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setDeviceSubTab(key)}
+                  className={`px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.1em] border-b-2 transition-colors ${
+                    deviceSubTab === key
+                      ? "border-[#E61919] text-[#ECECEF] font-semibold"
+                      : "border-transparent text-[#6E6E78] hover:text-[#ECECEF]"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {/* 01 / ASSIGNMENTS */}
+            {deviceSubTab === "assignments" && (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-px bg-[#222226] border border-[#222226]">
+                <div className="lg:col-span-5 bg-[#111113] p-6">
+                  <HardwareStage
+                    deviceName={selectedDevice.name}
+                    productId={selectedDevice.product_id}
+                    buttons={config.buttons}
+                    selectedButtonId={selectedButtonId}
+                    onSelectButton={setSelectedButtonId}
+                  />
+                </div>
+
+                <div className="lg:col-span-7 bg-[#111113] flex flex-col divide-y divide-[#222226]">
+                  {selectedButton && (
+                    <div className="p-6">
+                      <div className="flex items-baseline justify-between mb-4">
+                        <div>
+                          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                            CONTROL BINDING
+                          </p>
+                          <h3 className="text-base font-semibold uppercase tracking-[-0.01em] mt-0.5">
+                            {selectedButton.label}
+                          </h3>
+                        </div>
+                        <span className="font-mono text-[11px] text-[#6E6E78] tabular">
+                          CID 0x{selectedButton.cid.toString(16).toUpperCase().padStart(4, "0")}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-px bg-[#222226] border border-[#222226]">
+                        {ACTION_OPTIONS.map((opt) => {
+                          const active = selectedButton.action === opt.value;
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => handleButtonAction(selectedButton.id, opt.value)}
+                              className={`px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.06em] text-left transition-colors active:opacity-80 ${
+                                active
+                                  ? opt.value === "disabled"
+                                    ? "bg-[#E61919] text-[#ECECEF] font-semibold"
+                                    : "bg-[#ECECEF] text-[#0B0B0C] font-semibold"
+                                  : "bg-[#111113] text-[#A1A1AA] hover:bg-[#19191D] hover:text-[#ECECEF]"
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="p-6 flex-1">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78] mb-3">
+                      ALL HARDWARE CONTROLS ({config.buttons.length})
+                    </p>
+                    <div className="divide-y divide-[#1C1C20] border-t border-b border-[#1C1C20]">
+                      {config.buttons.map((b) => {
+                        const isSel = b.id === selectedButtonId;
+                        const isOff = b.action === "disabled";
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => setSelectedButtonId(b.id)}
+                            className={`w-full py-2 px-3 flex items-center justify-between text-xs transition-colors ${
+                              isSel ? "bg-[#1A1A1F]" : "hover:bg-[#151519]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-3">
+                              <span
+                                className={`inline-block w-1.5 h-1.5 ${
+                                  isSel ? "bg-[#ECECEF]" : isOff ? "bg-[#E61919]" : "bg-[#3A3A44]"
+                                }`}
+                              />
+                              <span className="font-medium text-[#ECECEF]">{b.label}</span>
+                            </span>
+                            <span
+                              className={`font-mono text-[11px] uppercase tracking-[0.06em] ${
+                                isOff ? "text-[#E61919] font-semibold" : "text-[#86868F]"
+                              }`}
+                            >
+                              {b.action}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 02 / DPI & ONBOARD */}
+            {deviceSubTab === "sensitivity" && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-px bg-[#222226] border border-[#222226]">
+                <div className="bg-[#111113] p-6 space-y-5">
+                  <div className="flex items-center justify-between border-b border-[#222226] pb-3">
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                        SENSOR RESOLUTION
+                      </p>
+                      <h3 className="text-base font-semibold uppercase mt-0.5">DPI STAGES</h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddStage}
+                      disabled={config.dpi_stages.length >= 5}
+                      className="h-7 px-3 border border-[#222226] bg-[#0B0B0C] hover:border-[#ECECEF] font-mono text-[10px] uppercase tracking-[0.08em] disabled:opacity-30"
+                    >
+                      + ADD STAGE
+                    </button>
+                  </div>
+
+                  <div className="space-y-4">
+                    {config.dpi_stages.map((dpi, idx) => (
+                      <div key={idx} className="p-4 bg-[#0B0B0C] border border-[#222226] space-y-3">
+                        <div className="flex items-baseline justify-between">
+                          <span className="font-mono text-sm font-semibold tabular">
+                            {dpi} <span className="text-[10px] text-[#6E6E78]">DPI</span>
+                          </span>
+                          <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.08em]">
+                            {config.active_stage === idx ? (
+                              <span className="text-[#E61919] font-semibold">ACTIVE</span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleDpiChange(idx, dpi)}
+                                className="text-[#86868F] hover:text-[#ECECEF]"
+                              >
+                                SELECT
+                              </button>
+                            )}
+                            {config.dpi_stages.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveStage(idx)}
+                                className="text-[#6E6E78] hover:text-[#E61919]"
+                              >
+                                REMOVE
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <input
+                          type="range"
+                          min={200}
+                          max={6400}
+                          step={appSettings.dpi_step || 50}
+                          value={dpi}
+                          onChange={(e) => handleDpiChange(idx, Number(e.target.value))}
+                          className="hw-slider"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-[#111113] flex flex-col divide-y divide-[#222226]">
+                  <div className="p-6">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                      USB REPORT RATE
+                    </p>
+                    <h3 className="text-base font-semibold uppercase mt-0.5 mb-4">POLLING</h3>
+                    <div className="grid grid-cols-4 gap-px bg-[#222226] border border-[#222226]">
+                      {POLLING_RATES.map((rate) => (
+                        <button
+                          key={rate}
+                          type="button"
+                          onClick={() => handlePollingRate(rate)}
+                          className={`py-3 font-mono text-xs tabular transition-colors ${
+                            config.polling_rate === rate
+                              ? "bg-[#ECECEF] text-[#0B0B0C] font-semibold"
+                              : "bg-[#111113] text-[#86868F] hover:text-[#ECECEF]"
+                          }`}
+                        >
+                          {rate} HZ
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="p-6 flex-1">
+                    <div className="flex items-start justify-between mb-4">
+                      <div>
+                        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                          NON-VOLATILE FLASH
+                        </p>
+                        <h3 className="text-base font-semibold uppercase mt-0.5">
+                          ONBOARD MEMORY
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleOnboardToggle(
+                            config.device_id,
+                            !config.onboard_mode,
+                            config.onboard_slot
+                          )
+                        }
+                        className={`h-8 px-4 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] border transition-colors ${
+                          config.onboard_mode
+                            ? "bg-[#E61919] border-[#E61919] text-[#ECECEF]"
+                            : "bg-[#0B0B0C] border-[#222226] text-[#86868F] hover:text-[#ECECEF]"
+                        }`}
+                      >
+                        {config.onboard_mode ? "ENABLED" : "DISABLED"}
+                      </button>
+                    </div>
+                    <p className="text-xs text-[#86868F] mb-5 leading-relaxed">
+                      Saves DPI, polling rate, and button bindings directly onto the mouse hardware flash so settings persist across Linux, Windows, and macOS without a background daemon.
+                    </p>
+                    <div className="grid grid-cols-5 gap-px bg-[#222226] border border-[#222226]">
+                      {[1, 2, 3, 4, 5].map((slot) => (
+                        <button
+                          key={slot}
+                          type="button"
+                          onClick={() => handleOnboardToggle(config.device_id, true, slot)}
+                          className={`py-2.5 font-mono text-[11px] tabular transition-colors ${
+                            config.onboard_slot === slot && config.onboard_mode
+                              ? "bg-[#ECECEF] text-[#0B0B0C] font-semibold"
+                              : "bg-[#111113] text-[#86868F] hover:text-[#ECECEF]"
+                          }`}
+                        >
+                          0{slot}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* 03 / LIGHTING */}
+            {deviceSubTab === "lighting" && (
+              <div className="max-w-xl bg-[#111113] border border-[#222226] p-6 space-y-6">
+                <div className="flex items-center justify-between border-b border-[#222226] pb-4">
+                  <div>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                      HID++ 0x8071
+                    </p>
+                    <h3 className="text-base font-semibold uppercase mt-0.5">LED CHANNELS</h3>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleRgbUpdate(
+                        config.device_id,
+                        !config.rgb_enabled,
+                        config.rgb_mode,
+                        config.rgb_color,
+                        config.rgb_brightness
+                      )
+                    }
+                    className={`h-8 px-4 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] border ${
+                      config.rgb_enabled
+                        ? "bg-[#ECECEF] border-[#ECECEF] text-[#0B0B0C]"
+                        : "bg-[#0B0B0C] border-[#222226] text-[#86868F]"
+                    }`}
+                  >
+                    {config.rgb_enabled ? "ON" : "OFF"}
+                  </button>
+                </div>
+
+                <div>
+                  <label className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] block mb-3">
+                    FIXED COLOR ({config.rgb_color.toUpperCase()})
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      value={config.rgb_color}
+                      onChange={(e) =>
+                        handleRgbUpdate(
+                          config.device_id,
+                          true,
+                          config.rgb_mode,
+                          e.target.value,
+                          config.rgb_brightness
+                        )
+                      }
+                      className="w-9 h-9 bg-[#0B0B0C] border border-[#222226] cursor-pointer p-0.5"
+                    />
+                    {HARDWARE_SWATCHES.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() =>
+                          handleRgbUpdate(config.device_id, true, config.rgb_mode, c, config.rgb_brightness)
+                        }
+                        style={{ backgroundColor: c }}
+                        className="w-9 h-9 border border-[#32323A] active:scale-95 transition-transform"
+                        title={c}
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TOOLS (HZ TESTER, SWITCH TESTER, EDPI) */}
+        {nav === "tools" && (
+          <ToolsView activeDpi={config?.dpi_stages[config.active_stage] ?? devices[0]?.active_dpi ?? 800} />
+        )}
+
+        {/* PROFILES */}
+        {nav === "profiles" && (
+          <div className="max-w-5xl mx-auto p-8 space-y-6">
+            <div className="border-b border-[#222226] pb-4">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
+                PORTABLE JSON STORE
+              </p>
+              <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1">PROFILES</h1>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-[#222226] border border-[#222226]">
+              {profiles.map((p) => {
+                const active = p.id === activeProfileId;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={async () => {
+                      await selectProfile(p.id);
+                      setActiveProfileId(p.id);
+                      notify(`PROFILE ACTIVE: ${p.name}`);
+                    }}
+                    className={`p-5 text-left transition-colors ${
+                      active ? "bg-[#161619]" : "bg-[#111113] hover:bg-[#141418]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="text-sm font-semibold uppercase tracking-[-0.01em]">
+                        {p.name}
+                      </span>
+                      <div className="flex items-center gap-3">
+                        {active && (
+                          <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#E61919] font-semibold">
+                            ACTIVE
+                          </span>
+                        )}
+                        {profiles.length > 1 && (
+                          <span
+                            role="button"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              const updated = await deleteProfile(p.id);
+                              setProfiles(updated);
+                              notify(`Deleted ${p.name}`);
+                            }}
+                            className="font-mono text-[10px] text-[#8C8C96] hover:text-[#E61919]"
+                          >
+                            DELETE
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#86868F] tabular">
+                      {p.locked_dpi ? `${p.locked_dpi} DPI` : "MULTI-STAGE"} / {p.polling_rate} HZ /{" "}
+                      {p.disable_dpi_buttons ? "DPI KEYS OFF" : "DPI KEYS ON"}
+                    </p>
+                    {p.app_match && (
+                      <p className="font-mono text-[10px] text-[#6E6E78] mt-2">
+                        TARGET: {p.app_match}
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="bg-[#111113] border border-[#222226] p-5 flex flex-wrap items-end gap-3">
+              <div className="flex-1 min-w-[200px]">
+                <label className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] block mb-1.5">
+                  NEW PROFILE NAME
+                </label>
+                <input
+                  value={newProfileName}
+                  onChange={(e) => setNewProfileName(e.target.value)}
+                  placeholder="VALORANT 800 DPI"
+                  className="w-full h-9 px-3 bg-[#0B0B0C] border border-[#222226] font-mono text-xs focus:outline-none focus:border-[#ECECEF]"
+                />
+              </div>
+              <div className="w-52">
+                <label className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] block mb-1.5">
+                  PROCESS MATCH (OPTIONAL)
+                </label>
+                <input
+                  value={newProfileApp}
+                  onChange={(e) => setNewProfileApp(e.target.value)}
+                  placeholder="cs2"
+                  className="w-full h-9 px-3 bg-[#0B0B0C] border border-[#222226] font-mono text-xs focus:outline-none focus:border-[#ECECEF]"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleCreateProfile}
+                className="h-9 px-5 bg-[#ECECEF] text-[#0B0B0C] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] active:scale-[0.98] transition-transform"
+              >
+                SAVE PROFILE
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* AUDIO / PIPEWIRE */}
+        {nav === "audio" && (
+          <div className="max-w-5xl mx-auto p-8 space-y-6">
+            <div className="flex items-end justify-between border-b border-[#222226] pb-4">
+              <div>
+                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
+                  PIPEWIRE + EASYEFFECTS DSP
+                </p>
+                <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1 flex items-center gap-3">
+                  <IconWaveform className="w-5 h-5" />
+                  AUDIO
+                </h1>
+              </div>
+              <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#86868F]">
+                {backends?.audio.pipewire_available
+                  ? "PIPEWIRE ONLINE"
+                  : `HOST: ${backends?.os ?? "..."} (LINUX DSP)`}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-[#222226] border border-[#222226]">
+              {(backends?.audio.presets ?? []).map((preset) => {
+                const isActive =
+                  preset.id === backends?.audio.active_input_preset ||
+                  preset.id === backends?.audio.active_output_preset;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={async () => {
+                      const msg = await selectAudioPreset(
+                        preset.id,
+                        preset.category,
+                        preset.easyeffects_name
+                      );
+                      notify(msg);
+                      await refreshAll();
+                    }}
+                    className={`p-5 text-left transition-colors ${
+                      isActive ? "bg-[#161619]" : "bg-[#111113] hover:bg-[#141418]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-sm font-semibold uppercase">{preset.name}</span>
+                      <span
+                        className={`font-mono text-[10px] uppercase tracking-[0.1em] ${
+                          isActive ? "text-[#E61919] font-semibold" : "text-[#6E6E78]"
+                        }`}
+                      >
+                        {isActive ? "ACTIVE" : preset.category}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#86868F] leading-relaxed">{preset.description}</p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* OPENRGB */}
+        {nav === "rgb" && (
+          <div className="max-w-4xl mx-auto p-8 space-y-6">
+            <div className="border-b border-[#222226] pb-4">
+              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
+                SDK TCP BRIDGE / 127.0.0.1:6742
+              </p>
+              <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1">OPENRGB</h1>
+            </div>
+
+            <div className="bg-[#111113] border border-[#222226] p-6 flex items-center justify-between">
+              <div>
+                <p className="font-mono text-xs uppercase font-semibold">
+                  {backends?.openrgb.connected ? "SDK CONNECTED" : "SDK OFFLINE"}
+                </p>
+                <p className="font-mono text-[11px] text-[#86868F] mt-1">
+                  {backends?.openrgb.message ?? "Checking 127.0.0.1:6742..."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={refreshAll}
+                className="h-8 px-4 border border-[#222226] bg-[#0B0B0C] hover:border-[#ECECEF] font-mono text-[11px] uppercase tracking-[0.08em]"
+              >
+                PROBE
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* SYSTEM & UNIVERSAL SETTINGS */}
+        {nav === "system" && (
+          <div className="max-w-4xl w-full mx-auto p-8 space-y-6">
+            <div className="flex items-end justify-between border-b border-[#222226] pb-4">
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96]">
+                  Universal Configuration
+                </p>
+                <h1 className="text-2xl font-semibold tracking-[-0.02em] mt-1 flex items-center gap-3">
+                  <IconCrosshair className="w-5 h-5" />
+                  Settings & System
+                </h1>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleExportConfig()}
+                  className="h-8 px-3.5 border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5]"
+                >
+                  Export JSON
+                </button>
+                <label className="h-8 px-3.5 border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] inline-flex items-center cursor-pointer">
+                  Import JSON
+                  <input type="file" accept=".json" onChange={handleImportConfig} className="hidden" />
+                </label>
+              </div>
+            </div>
+
+            {/* Startup & Tray */}
+            <div className="bg-[#111113] border border-[#222226] divide-y divide-[#222226]">
+              <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                Startup & System Tray
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Launch at System Login</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Registers native autostart on Windows Registry, Linux XDG autostart, or macOS LaunchAgents.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void updateAppSetting({ launch_at_login: !appSettings.launch_at_login })}
+                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                    appSettings.launch_at_login
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {appSettings.launch_at_login ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Close to System Tray</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Keep Tactile running in the background tray when closing the window.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void updateTraySetting({ close_to_tray: !traySettings.close_to_tray })}
+                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                    traySettings.close_to_tray
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {traySettings.close_to_tray ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Start Minimized</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Launch directly into the tray without opening the main window.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void updateTraySetting({ start_minimized: !traySettings.start_minimized })}
+                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                    traySettings.start_minimized
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {traySettings.start_minimized ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Show System Tray Icon</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Enable the always-on-top tray flyout with quick DPI and navigation controls.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void updateTraySetting({ show_tray_icon: !traySettings.show_tray_icon })}
+                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                    traySettings.show_tray_icon
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {traySettings.show_tray_icon ? "ON" : "OFF"}
+                </button>
+              </div>
+            </div>
+
+            {/* Hardware Defaults */}
+            <div className="bg-[#111113] border border-[#222226] divide-y divide-[#222226]">
+              <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                Hardware & Profile Defaults
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Prefer Onboard Memory</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Default newly connected mice to onboard flash memory for cross-OS portability.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void updateAppSetting({ prefer_onboard_memory: !appSettings.prefer_onboard_memory })}
+                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                    appSettings.prefer_onboard_memory
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {appSettings.prefer_onboard_memory ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">DPI Slider Step</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Increment granularity for sensor DPI adjustments.
+                  </p>
+                </div>
+                <CustomSelect
+                  value={String(appSettings.dpi_step)}
+                  options={[
+                    { value: "25", label: "25 DPI" },
+                    { value: "50", label: "50 DPI" },
+                    { value: "100", label: "100 DPI" },
+                  ]}
+                  onChange={(v) => void updateAppSetting({ dpi_step: Number(v) })}
+                  className="w-36"
+                />
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Low Battery Alert Threshold</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Warn when wireless Lightspeed devices drop below this charge level.
+                  </p>
+                </div>
+                <CustomSelect
+                  value={String(appSettings.low_battery_threshold)}
+                  options={[
+                    { value: "10", label: "10%" },
+                    { value: "15", label: "15%" },
+                    { value: "20", label: "20%" },
+                    { value: "25", label: "25%" },
+                  ]}
+                  onChange={(v) => void updateAppSetting({ low_battery_threshold: Number(v) })}
+                  className="w-36"
+                />
+              </div>
+              <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">OpenRGB SDK Endpoint</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    TCP host and port for local or LAN OpenRGB controller sync.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    value={appSettings.openrgb_host}
+                    onChange={(e) => setAppState({ ...appSettings, openrgb_host: e.target.value })}
+                    onBlur={() => void updateAppSetting({ openrgb_host: appSettings.openrgb_host })}
+                    className="h-8 w-36 px-2.5 bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5]"
+                  />
+                  <input
+                    type="number"
+                    value={appSettings.openrgb_port}
+                    onChange={(e) => setAppState({ ...appSettings, openrgb_port: Number(e.target.value) || 6742 })}
+                    onBlur={() => void updateAppSetting({ openrgb_port: appSettings.openrgb_port })}
+                    className="h-8 w-20 px-2.5 bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5]"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Runtime Backends */}
+            <dl className="bg-[#111113] border border-[#222226] divide-y divide-[#222226] font-mono text-xs">
+              <div className="p-4 flex items-center justify-between">
+                <dt className="text-[#86868F]">HID++ 2.0 (DIRECT USB / HIDAPI)</dt>
+                <dd className="text-[#ECECEF]">ONLINE</dd>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <dt className="text-[#86868F]">LIBRATBAG / RATBAGD</dt>
+                <dd className="text-[#86868F]">
+                  {backends?.ratbag.available
+                    ? `ONLINE (${backends.ratbag.devices.length} UNITS)`
+                    : "LINUX ONLY"}
+                </dd>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <dt className="text-[#86868F]">PIPEWIRE / EASYEFFECTS</dt>
+                <dd className="text-[#86868F]">
+                  {backends?.audio.pipewire_available ? "ONLINE" : "LINUX ONLY"}
+                </dd>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <dt className="text-[#86868F]">OPENRGB SDK (127.0.0.1:6742)</dt>
+                <dd className="text-[#86868F]">
+                  {backends?.openrgb.connected
+                    ? `ONLINE (${backends.openrgb.controller_count} CONTROLLERS)`
+                    : "OFFLINE"}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        )}
+      </main>
+
+      {/* Bottom Telemetry Status Strip (replaces floating toast pill) */}
+      <footer className="h-8 shrink-0 border-t border-[#222226] bg-[#0E0E10] px-5 flex items-center justify-between font-mono text-[11px] tracking-[0.04em] text-[#8C8C96]">
+        <span className="flex items-center gap-2 text-[#D4D4DC]">
+          <span className="inline-block w-1.5 h-1.5 bg-[#E61919]" />
+          {statusLine}
+        </span>
+        <span className="tabular">Tactile v0.1.0 · MIT</span>
+      </footer>
+    </div>
+  );
+}

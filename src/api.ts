@@ -1,0 +1,297 @@
+import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import type {
+  ActionResult,
+  AppSettings,
+  DeviceConfig,
+  DeviceSummary,
+  ProfileRecord,
+  SystemBackends,
+  TraySettings,
+} from "./types";
+
+const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+let mockConfig: DeviceConfig = {
+  device_id: "demo-g502-hero",
+  name: "G502 HERO",
+  dpi_stages: [800],
+  active_stage: 0,
+  polling_rate: 1000,
+  onboard_mode: true,
+  onboard_slot: 1,
+  rgb_enabled: true,
+  rgb_mode: "fixed",
+  rgb_color: "#00b8fc",
+  rgb_brightness: 80,
+  buttons: [
+    { id: 0, cid: 0x0050, label: "Left Click", action: "left_click" },
+    { id: 1, cid: 0x0051, label: "Right Click", action: "right_click" },
+    { id: 2, cid: 0x0052, label: "Middle Click", action: "middle_click" },
+    { id: 3, cid: 0x0053, label: "Back (G4)", action: "back" },
+    { id: 4, cid: 0x0056, label: "Forward (G5)", action: "forward" },
+    { id: 5, cid: 0x00d0, label: "DPI Shift (Sniper)", action: "disabled" },
+    { id: 6, cid: 0x005b, label: "DPI Down (G7)", action: "disabled" },
+    { id: 7, cid: 0x005d, label: "DPI Up (G8)", action: "disabled" },
+    { id: 8, cid: 0x005e, label: "Profile Cycle (G9)", action: "profile_cycle" },
+    { id: 9, cid: 0x005a, label: "Scroll Left", action: "scroll_left" },
+    { id: 10, cid: 0x005c, label: "Scroll Right", action: "scroll_right" },
+  ],
+};
+
+let mockProfiles: ProfileRecord[] = [
+  {
+    id: "desktop-default",
+    name: "Desktop: 800 DPI Locked",
+    app_match: null,
+    locked_dpi: 800,
+    disable_dpi_buttons: true,
+    polling_rate: 1000,
+    rgb_color: "#00b8fc",
+  },
+  {
+    id: "fps-competitive",
+    name: "FPS Competitive",
+    app_match: "cs2.exe",
+    locked_dpi: 800,
+    disable_dpi_buttons: true,
+    polling_rate: 1000,
+    rgb_color: "#ff3b5c",
+  },
+];
+let mockActiveProfile = "desktop-default";
+
+export async function listDevices(): Promise<DeviceSummary[]> {
+  if (isTauri) return invoke<DeviceSummary[]>("list_devices");
+  return [
+    {
+      id: mockConfig.device_id,
+      name: mockConfig.name,
+      vendor: "Logitech",
+      product_id: 0xc08b,
+      vendor_id: 0x046d,
+      kind: "mouse",
+      backend: "demo",
+      connected: false,
+      wireless: false,
+      battery_percent: null,
+      onboard_mode: mockConfig.onboard_mode,
+      active_dpi: mockConfig.dpi_stages[mockConfig.active_stage] ?? 800,
+      polling_rate: mockConfig.polling_rate,
+      rgb_enabled: mockConfig.rgb_enabled,
+      rgb_color: mockConfig.rgb_color,
+    },
+  ];
+}
+
+export async function getDeviceConfig(deviceId: string, name: string): Promise<DeviceConfig> {
+  if (isTauri) return invoke<DeviceConfig>("get_device_config", { deviceId, name });
+  return { ...mockConfig };
+}
+
+export async function applyDpiConfig(
+  deviceId: string,
+  dpiStages: number[],
+  activeStage: number
+): Promise<ActionResult> {
+  if (isTauri) {
+    return invoke<ActionResult>("apply_dpi_config", {
+      deviceId,
+      dpiStages,
+      activeStage,
+    });
+  }
+  mockConfig = { ...mockConfig, dpi_stages: dpiStages, active_stage: activeStage };
+  return {
+    ok: true,
+    message: `Applied ${dpiStages[activeStage]} DPI (preview)`,
+    hardware_applied: false,
+    config: mockConfig,
+  };
+}
+
+export async function setPollingRate(deviceId: string, pollingRate: number): Promise<ActionResult> {
+  if (isTauri) return invoke<ActionResult>("set_polling_rate", { deviceId, pollingRate });
+  mockConfig = { ...mockConfig, polling_rate: pollingRate };
+  return { ok: true, message: `Set ${pollingRate} Hz`, hardware_applied: false, config: mockConfig };
+}
+
+export async function setButtonMapping(
+  deviceId: string,
+  buttonId: number,
+  action: string
+): Promise<ActionResult> {
+  if (isTauri) {
+    return invoke<ActionResult>("set_button_mapping", { deviceId, buttonId, action });
+  }
+  mockConfig = {
+    ...mockConfig,
+    buttons: mockConfig.buttons.map((b) => (b.id === buttonId ? { ...b, action } : b)),
+  };
+  return { ok: true, message: `Button mapped to ${action}`, hardware_applied: false, config: mockConfig };
+}
+
+export async function setOnboardMode(
+  deviceId: string,
+  enabled: boolean,
+  slot: number
+): Promise<ActionResult> {
+  if (isTauri) return invoke<ActionResult>("set_onboard_mode", { deviceId, enabled, slot });
+  mockConfig = { ...mockConfig, onboard_mode: enabled, onboard_slot: slot };
+  return {
+    ok: true,
+    message: enabled ? `Onboard Memory Slot ${slot} enabled` : "Software Mode enabled",
+    hardware_applied: false,
+    config: mockConfig,
+  };
+}
+
+export async function setRgbConfig(
+  deviceId: string,
+  enabled: boolean,
+  mode: string,
+  color: string,
+  brightness: number
+): Promise<ActionResult> {
+  if (isTauri) {
+    return invoke<ActionResult>("set_rgb_config", { deviceId, enabled, mode, color, brightness });
+  }
+  mockConfig = {
+    ...mockConfig,
+    rgb_enabled: enabled,
+    rgb_mode: mode,
+    rgb_color: color,
+    rgb_brightness: brightness,
+  };
+  return { ok: true, message: `RGB updated (${color})`, hardware_applied: false, config: mockConfig };
+}
+
+export async function getProfiles(): Promise<[string, ProfileRecord[]]> {
+  if (isTauri) return invoke<[string, ProfileRecord[]]>("get_profiles");
+  return [mockActiveProfile, mockProfiles];
+}
+
+export async function selectProfile(profileId: string): Promise<string> {
+  if (isTauri) return invoke<string>("select_profile", { profileId });
+  mockActiveProfile = profileId;
+  return profileId;
+}
+
+export async function saveProfile(profile: ProfileRecord): Promise<ProfileRecord[]> {
+  if (isTauri) return invoke<ProfileRecord[]>("save_profile", { profile });
+  const idx = mockProfiles.findIndex((p) => p.id === profile.id);
+  if (idx >= 0) mockProfiles[idx] = profile;
+  else mockProfiles = [...mockProfiles, profile];
+  return mockProfiles;
+}
+
+export async function getSystemBackends(): Promise<SystemBackends> {
+  if (isTauri) return invoke<SystemBackends>("get_system_backends");
+  return {
+    os: "web-preview",
+    hidpp_ready: true,
+    ratbag: { available: false, devices: [] },
+    openrgb: {
+      connected: false,
+      endpoint: "127.0.0.1:6742",
+      controller_count: 0,
+      message: "Run in Tauri desktop app to probe OpenRGB",
+    },
+    audio: {
+      os: "web-preview",
+      pipewire_available: false,
+      easyeffects_available: false,
+      active_input_preset: "blue-voice-broadcast",
+      active_output_preset: "flat-bypass",
+      default_sink: null,
+      default_source: null,
+      presets: [],
+    },
+  };
+}
+
+let mockTraySettings: TraySettings = {
+  close_to_tray: true,
+  start_minimized: false,
+  show_tray_icon: true,
+};
+
+export async function getTraySettings(): Promise<TraySettings> {
+  if (isTauri) return invoke<TraySettings>("get_tray_settings");
+  return { ...mockTraySettings };
+}
+
+export async function setTraySettings(settings: TraySettings): Promise<TraySettings> {
+  if (isTauri) return invoke<TraySettings>("set_tray_settings", { settings });
+  mockTraySettings = { ...settings };
+  return { ...mockTraySettings };
+}
+
+export async function windowMinimize(): Promise<void> {
+  if (isTauri) await getCurrentWindow().minimize();
+}
+
+export async function windowToggleMaximize(): Promise<void> {
+  if (isTauri) await getCurrentWindow().toggleMaximize();
+}
+
+export async function windowClose(): Promise<void> {
+  if (isTauri) await getCurrentWindow().close();
+}
+
+let mockAppSettings: AppSettings = {
+  auto_switch_profiles: true,
+  launch_at_login: false,
+  prefer_onboard_memory: true,
+  dpi_step: 50,
+  default_polling_rate: 1000,
+  low_battery_threshold: 15,
+  openrgb_host: "127.0.0.1",
+  openrgb_port: 6742,
+};
+
+export async function getAppSettings(): Promise<AppSettings> {
+  if (isTauri) return invoke<AppSettings>("get_app_settings");
+  return { ...mockAppSettings };
+}
+
+export async function setAppSettings(settings: AppSettings): Promise<AppSettings> {
+  if (isTauri) return invoke<AppSettings>("set_app_settings", { settings });
+  mockAppSettings = { ...settings };
+  return { ...mockAppSettings };
+}
+
+export async function deleteProfile(profileId: string): Promise<ProfileRecord[]> {
+  if (isTauri) return invoke<ProfileRecord[]>("delete_profile", { profileId });
+  mockProfiles = mockProfiles.filter((p) => p.id !== profileId);
+  return mockProfiles;
+}
+
+export async function exportStoreJson(): Promise<string> {
+  if (isTauri) return invoke<string>("export_store_json");
+  return JSON.stringify({ profiles: mockProfiles, settings: mockAppSettings }, null, 2);
+}
+
+export async function importStoreJson(rawJson: string): Promise<string> {
+  if (isTauri) return invoke<string>("import_store_json", { rawJson });
+  return "Imported configuration (preview)";
+}
+
+export async function openMainTab(tab: string): Promise<void> {
+  if (isTauri) await invoke("open_main_tab", { tab });
+}
+
+export async function quitApp(): Promise<void> {
+  if (isTauri) await invoke("quit_app");
+}
+
+export async function selectAudioPreset(
+  presetId: string,
+  category: string,
+  easyeffectsName: string
+): Promise<string> {
+  if (isTauri) {
+    return invoke<string>("select_audio_preset", { presetId, category, easyeffectsName });
+  }
+  return `Saved preset ${easyeffectsName}`;
+}

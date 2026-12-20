@@ -1,0 +1,461 @@
+use hidapi::{HidApi, HidDevice};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+pub const LOGITECH_VID: u16 = 0x046D;
+
+const KNOWN_VENDORS: &[(u16, &str)] = &[
+    (0x046D, "Logitech"),
+    (0x1532, "Razer"),
+    (0x1038, "SteelSeries"),
+    (0x1B1C, "Corsair"),
+    (0x258A, "Glorious"),
+    (0x3710, "Pulsar"),
+    (0x31E3, "Wooting"),
+    (0x3434, "Keychron"),
+    (0x0951, "HyperX"),
+];
+
+// HID++ 2.0 report IDs
+const HIDPP_SHORT_REPORT: u8 = 0x10;
+const HIDPP_LONG_REPORT: u8 = 0x11;
+const HIDPP_DEVICE_INDEX_WIRED: u8 = 0xFF;
+const SW_ID: u8 = 0x0A;
+
+// Well-known HID++ 2.0 feature IDs
+const FEAT_BATTERY_STATUS: u16 = 0x1000;
+const FEAT_UNIFIED_BATTERY: u16 = 0x1004;
+const FEAT_REPROG_CONTROLS_V4: u16 = 0x1B04;
+const FEAT_ADJUSTABLE_DPI: u16 = 0x2201;
+const FEAT_REPORT_RATE: u16 = 0x8060;
+const FEAT_RGB_EFFECTS: u16 = 0x8071;
+const FEAT_ONBOARD_PROFILES: u16 = 0x8100;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceSummary {
+    pub id: String,
+    pub name: String,
+    pub vendor: String,
+    pub product_id: u16,
+    pub vendor_id: u16,
+    pub kind: String, // "mouse" | "keyboard" | "headset"
+    pub backend: String, // "hid++" | "ratbagd" | "demo"
+    pub connected: bool,
+    pub wireless: bool,
+    pub battery_percent: Option<u8>,
+    pub onboard_mode: bool,
+    pub active_dpi: u16,
+    pub polling_rate: u16,
+    pub rgb_enabled: bool,
+    pub rgb_color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ButtonMapping {
+    pub id: u8,
+    pub cid: u16,
+    pub label: String,
+    pub action: String, // "left_click" | "right_click" | "middle_click" | "back" | "forward" | "dpi_up" | "dpi_down" | "dpi_shift" | "profile_cycle" | "scroll_left" | "scroll_right" | "disabled" | "key:<name>"
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceConfig {
+    pub device_id: String,
+    pub name: String,
+    pub dpi_stages: Vec<u16>,
+    pub active_stage: usize,
+    pub polling_rate: u16,
+    pub onboard_mode: bool,
+    pub onboard_slot: u8,
+    pub rgb_enabled: bool,
+    pub rgb_mode: String, // "fixed" | "breathing" | "cycle" | "off"
+    pub rgb_color: String,
+    pub rgb_brightness: u8,
+    pub buttons: Vec<ButtonMapping>,
+}
+
+pub fn known_logitech_device(pid: u16) -> Option<(&'static str, &'static str, bool)> {
+    // (Display Name, kind, wireless)
+    match pid {
+        0xC08B => Some(("G502 HERO", "mouse", false)),
+        0xC07D => Some(("G502 Proteus Core", "mouse", false)),
+        0xC332 => Some(("G502 Proteus Spectrum", "mouse", false)),
+        0xC092 => Some(("G203 LIGHTSYNC", "mouse", false)),
+        0xC084 => Some(("G203 Prodigy", "mouse", false)),
+        0xC083 => Some(("G403 Prodigy", "mouse", false)),
+        0xC08F => Some(("G403 HERO", "mouse", false)),
+        0xC094 => Some(("G Pro X Superlight (Wired)", "mouse", false)),
+        0xC099 => Some(("G502 X", "mouse", false)),
+        0xC539 => Some(("Lightspeed Receiver (G Pro / G903)", "mouse", true)),
+        0xC53F => Some(("Lightspeed Receiver (G305)", "mouse", true)),
+        0xC547 => Some(("Lightspeed Receiver (G Pro X Superlight)", "mouse", true)),
+        0xC54D => Some(("Lightspeed Receiver (G Pro X Superlight 2)", "mouse", true)),
+        0xC545 => Some(("Lightspeed Receiver (G502 X Plus)", "mouse", true)),
+        0xC33F => Some(("G815 Mechanical Keyboard", "keyboard", false)),
+        0xC339 => Some(("G Pro Keyboard", "keyboard", false)),
+        0x0AAA => Some(("G Pro X Headset", "headset", false)),
+        0x0ABA => Some(("G Pro X Wireless Headset", "headset", true)),
+        _ => None,
+    }
+}
+
+pub fn default_g502_buttons() -> Vec<ButtonMapping> {
+    vec![
+        ButtonMapping { id: 0, cid: 0x0050, label: "Left Click".into(), action: "left_click".into() },
+        ButtonMapping { id: 1, cid: 0x0051, label: "Right Click".into(), action: "right_click".into() },
+        ButtonMapping { id: 2, cid: 0x0052, label: "Middle Click".into(), action: "middle_click".into() },
+        ButtonMapping { id: 3, cid: 0x0053, label: "Back (G4)".into(), action: "back".into() },
+        ButtonMapping { id: 4, cid: 0x0056, label: "Forward (G5)".into(), action: "forward".into() },
+        ButtonMapping { id: 5, cid: 0x00D0, label: "DPI Shift (Sniper)".into(), action: "dpi_shift".into() },
+        ButtonMapping { id: 6, cid: 0x005B, label: "DPI Down (G7)".into(), action: "dpi_down".into() },
+        ButtonMapping { id: 7, cid: 0x005D, label: "DPI Up (G8)".into(), action: "dpi_up".into() },
+        ButtonMapping { id: 8, cid: 0x005E, label: "Profile Cycle (G9)".into(), action: "profile_cycle".into() },
+        ButtonMapping { id: 9, cid: 0x005A, label: "Scroll Left".into(), action: "scroll_left".into() },
+        ButtonMapping { id: 10, cid: 0x005C, label: "Scroll Right".into(), action: "scroll_right".into() },
+    ]
+}
+
+pub fn default_device_config(device_id: &str, name: &str) -> DeviceConfig {
+    DeviceConfig {
+        device_id: device_id.to_string(),
+        name: name.to_string(),
+        dpi_stages: vec![400, 800, 1600, 3200],
+        active_stage: 1,
+        polling_rate: 1000,
+        onboard_mode: true,
+        onboard_slot: 1,
+        rgb_enabled: true,
+        rgb_mode: "fixed".into(),
+        rgb_color: "#00b8fc".into(),
+        rgb_brightness: 80,
+        buttons: default_g502_buttons(),
+    }
+}
+
+/// Enumerate connected Logitech HID++ 2.0 and multi-brand USB HID peripherals via hidapi.
+pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<DeviceSummary> {
+    let mut found: Vec<DeviceSummary> = Vec::new();
+    let mut seen_keys: Vec<(u16, u16)> = Vec::new();
+
+    if let Ok(api) = HidApi::new() {
+        for info in api.device_list() {
+            let vid = info.vendor_id();
+            let pid = info.product_id();
+            let Some(&(_, vendor_name)) = KNOWN_VENDORS.iter().find(|&&(v, _)| v == vid) else {
+                continue;
+            };
+            if seen_keys.contains(&(vid, pid)) {
+                continue;
+            }
+
+            let is_hidpp_page = info.usage_page() >= 0xFF00;
+            let known = if vid == LOGITECH_VID {
+                known_logitech_device(pid)
+            } else {
+                None
+            };
+            if vid == LOGITECH_VID && !is_hidpp_page && known.is_none() {
+                continue;
+            }
+            if vid != LOGITECH_VID && info.usage_page() != 0x0001 && !is_hidpp_page {
+                continue;
+            }
+            seen_keys.push((vid, pid));
+
+            let (name, kind, wireless) = match known {
+                Some((n, k, w)) => (n.to_string(), k.to_string(), w),
+                None => {
+                    let prod = info
+                        .product_string()
+                        .unwrap_or("USB Peripheral")
+                        .trim()
+                        .to_string();
+                    let lower = prod.to_lowercase();
+                    let guessed_kind = if lower.contains("keyboard") || lower.contains("wooting") || lower.contains("keychron") {
+                        "keyboard"
+                    } else if lower.contains("headset") || lower.contains("audio") || lower.contains("arctis") {
+                        "headset"
+                    } else {
+                        "mouse"
+                    };
+                    (
+                        if prod.is_empty() {
+                            format!("{} Device ({:04X})", vendor_name, pid)
+                        } else {
+                            prod
+                        },
+                        guessed_kind.to_string(),
+                        lower.contains("wireless") || lower.contains("receiver") || lower.contains("dongle"),
+                    )
+                }
+            };
+
+            let id = if vid == LOGITECH_VID {
+                format!("logitech-{:04x}", pid)
+            } else {
+                format!("usb-{:04x}-{:04x}", vid, pid)
+            };
+            let cfg = configs.get(&id);
+            let active_dpi = cfg
+                .and_then(|c| c.dpi_stages.get(c.active_stage).copied())
+                .unwrap_or(800);
+
+            let battery_percent = if vid == LOGITECH_VID && wireless {
+                query_hidpp_battery(&api, pid).ok().flatten()
+            } else {
+                None
+            };
+
+            found.push(DeviceSummary {
+                id,
+                name,
+                vendor: vendor_name.into(),
+                product_id: pid,
+                vendor_id: vid,
+                kind,
+                backend: if vid == LOGITECH_VID {
+                    "hid++".into()
+                } else {
+                    "hid-generic".into()
+                },
+                connected: true,
+                wireless,
+                battery_percent,
+                onboard_mode: cfg.map(|c| c.onboard_mode).unwrap_or(true),
+                active_dpi,
+                polling_rate: cfg.map(|c| c.polling_rate).unwrap_or(1000),
+                rgb_enabled: cfg.map(|c| c.rgb_enabled).unwrap_or(true),
+                rgb_color: cfg
+                    .map(|c| c.rgb_color.clone())
+                    .unwrap_or_else(|| "#FFFFFF".into()),
+            });
+        }
+    }
+
+    // If no physical Logitech device is attached, provide a clear Demo G502 HERO so users can explore the UI
+    if found.is_empty() {
+        let demo_id = "demo-g502-hero".to_string();
+        let cfg = configs.get(&demo_id);
+        let active_dpi = cfg
+            .and_then(|c| c.dpi_stages.get(c.active_stage).copied())
+            .unwrap_or(800);
+        found.push(DeviceSummary {
+            id: demo_id,
+            name: "G502 HERO".into(),
+            vendor: "Logitech".into(),
+            product_id: 0xC08B,
+            vendor_id: LOGITECH_VID,
+            kind: "mouse".into(),
+            backend: "demo".into(),
+            connected: false,
+            wireless: false,
+            battery_percent: None,
+            onboard_mode: cfg.map(|c| c.onboard_mode).unwrap_or(true),
+            active_dpi,
+            polling_rate: cfg.map(|c| c.polling_rate).unwrap_or(1000),
+            rgb_enabled: cfg.map(|c| c.rgb_enabled).unwrap_or(true),
+            rgb_color: cfg
+                .map(|c| c.rgb_color.clone())
+                .unwrap_or_else(|| "#00b8fc".into()),
+        });
+    }
+
+    found
+}
+
+fn open_hidpp_interface(api: &HidApi, pid: u16) -> Result<HidDevice, String> {
+    // Open the vendor-defined HID++ 2.0 interface (usage_page 0xFF00) first
+    for info in api.device_list() {
+        if info.vendor_id() == LOGITECH_VID
+            && info.product_id() == pid
+            && info.usage_page() >= 0xFF00
+        {
+            if let Ok(dev) = info.open_device(api) {
+                return Ok(dev);
+            }
+        }
+    }
+    api.open(LOGITECH_VID, pid)
+        .map_err(|e| format!("Could not open USB HID device {:04X}: {}", pid, e))
+}
+
+fn hidpp_request(
+    dev: &HidDevice,
+    device_idx: u8,
+    feature_idx: u8,
+    function_id: u8,
+    params: &[u8],
+) -> Result<[u8; 20], String> {
+    let mut pkt = [0u8; 20];
+    pkt[0] = HIDPP_LONG_REPORT;
+    pkt[1] = device_idx;
+    pkt[2] = feature_idx;
+    pkt[3] = ((function_id & 0x0F) << 4) | (SW_ID & 0x0F);
+    for (i, b) in params.iter().take(16).enumerate() {
+        pkt[4 + i] = *b;
+    }
+
+    dev.write(&pkt)
+        .map_err(|e| format!("HID++ write failed: {}", e))?;
+
+    let mut buf = [0u8; 20];
+    for _ in 0..8 {
+        let n = dev
+            .read_timeout(&mut buf, 250)
+            .map_err(|e| format!("HID++ read failed: {}", e))?;
+        if n == 0 {
+            return Err("HID++ device timed out".into());
+        }
+        if (buf[0] == HIDPP_LONG_REPORT || buf[0] == HIDPP_SHORT_REPORT)
+            && buf[2] == feature_idx
+            && (buf[3] & 0x0F) == SW_ID
+        {
+            return Ok(buf);
+        }
+    }
+    Err("No matching HID++ response received".into())
+}
+
+fn resolve_feature_index(dev: &HidDevice, device_idx: u8, feature_id: u16) -> Result<u8, String> {
+    let hi = ((feature_id >> 8) & 0xFF) as u8;
+    let lo = (feature_id & 0xFF) as u8;
+    let resp = hidpp_request(dev, device_idx, 0x00, 0x00, &[hi, lo, 0x00])?;
+    let idx = resp[4];
+    if idx == 0 {
+        return Err(format!("Feature 0x{:04X} not supported by device", feature_id));
+    }
+    Ok(idx)
+}
+
+fn query_hidpp_battery(api: &HidApi, pid: u16) -> Result<Option<u8>, String> {
+    let dev = open_hidpp_interface(api, pid)?;
+    for dev_idx in [0x01u8, HIDPP_DEVICE_INDEX_WIRED] {
+        if let Ok(feat_idx) = resolve_feature_index(&dev, dev_idx, FEAT_UNIFIED_BATTERY) {
+            if let Ok(resp) = hidpp_request(&dev, dev_idx, feat_idx, 0x01, &[]) {
+                if resp[4] <= 100 {
+                    return Ok(Some(resp[4]));
+                }
+            }
+        }
+        if let Ok(feat_idx) = resolve_feature_index(&dev, dev_idx, FEAT_BATTERY_STATUS) {
+            if let Ok(resp) = hidpp_request(&dev, dev_idx, feat_idx, 0x00, &[]) {
+                if resp[4] <= 100 {
+                    return Ok(Some(resp[4]));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Apply live DPI to a connected Logitech HID++ 2.0 mouse (feature 0x2201 ADJUSTABLE_DPI).
+pub fn apply_hidpp_dpi(pid: u16, dpi: u16) -> Result<String, String> {
+    let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
+    let dev = open_hidpp_interface(&api, pid)?;
+    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
+    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_ADJUSTABLE_DPI)?;
+    let hi = ((dpi >> 8) & 0xFF) as u8;
+    let lo = (dpi & 0xFF) as u8;
+    // Function 3 = setSensorDpi(sensorIdx=0, dpiHi, dpiLo)
+    hidpp_request(&dev, dev_idx, feat_idx, 0x03, &[0x00, hi, lo])?;
+    Ok(format!("Applied {} DPI over HID++ 2.0", dpi))
+}
+
+/// Apply live polling rate to a connected Logitech HID++ 2.0 mouse (feature 0x8060 REPORT_RATE).
+pub fn apply_hidpp_polling_rate(pid: u16, rate_hz: u16) -> Result<String, String> {
+    let interval_ms: u8 = match rate_hz {
+        1000 => 1,
+        500 => 2,
+        250 => 4,
+        125 => 8,
+        _ => return Err(format!("Unsupported polling rate: {} Hz", rate_hz)),
+    };
+    let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
+    let dev = open_hidpp_interface(&api, pid)?;
+    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
+    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_REPORT_RATE)?;
+    // Function 2 = setReportRate(interval_ms)
+    hidpp_request(&dev, dev_idx, feat_idx, 0x02, &[interval_ms])?;
+    Ok(format!("Applied {} Hz polling rate over HID++ 2.0", rate_hz))
+}
+
+/// Toggle Onboard Memory Mode (feature 0x8100 ONBOARD_PROFILES).
+pub fn apply_hidpp_onboard_mode(pid: u16, enabled: bool, slot: u8) -> Result<String, String> {
+    let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
+    let dev = open_hidpp_interface(&api, pid)?;
+    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
+    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_ONBOARD_PROFILES)?;
+    // Function 1 = setMode(1 = onboard, 2 = host)
+    let mode_byte = if enabled { 0x01 } else { 0x02 };
+    hidpp_request(&dev, dev_idx, feat_idx, 0x01, &[mode_byte])?;
+    if enabled {
+        let clamped_slot = slot.clamp(1, 5);
+        // Function 3 = setCurrentProfile(0x00, slot)
+        let _ = hidpp_request(&dev, dev_idx, feat_idx, 0x03, &[0x00, clamped_slot]);
+    }
+    Ok(if enabled {
+        format!("Onboard Memory Mode enabled (Slot {})", slot.clamp(1, 5))
+    } else {
+        "Software Host Mode enabled".into()
+    })
+}
+
+/// Apply fixed RGB color across Logitech HID++ 2.0 RGB zones (feature 0x8071 RGB_EFFECTS).
+pub fn apply_hidpp_rgb(pid: u16, enabled: bool, hex_color: &str) -> Result<String, String> {
+    let (r, g, b) = parse_hex_rgb(hex_color)?;
+    let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
+    let dev = open_hidpp_interface(&api, pid)?;
+    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
+    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_RGB_EFFECTS)?;
+    let effect_type: u8 = if enabled { 0x01 } else { 0x00 }; // 0x01 = fixed, 0x00 = off
+    for zone in [0x00u8, 0x01u8] {
+        // Function 1 = setClusterEffect(zone, effect, r, g, b, ...)
+        let _ = hidpp_request(&dev, dev_idx, feat_idx, 0x01, &[zone, effect_type, r, g, b]);
+    }
+    Ok(if enabled {
+        format!("Applied RGB {} over HID++ 2.0", hex_color)
+    } else {
+        "Disabled RGB LEDs over HID++ 2.0".into()
+    })
+}
+
+/// Divert or remap a Logitech button CID via feature 0x1B04 (REPROG_CONTROLS_V4).
+pub fn apply_hidpp_button_remap(pid: u16, cid: u16, action: &str) -> Result<String, String> {
+    let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
+    let dev = open_hidpp_interface(&api, pid)?;
+    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
+    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_REPROG_CONTROLS_V4)?;
+    let cid_hi = ((cid >> 8) & 0xFF) as u8;
+    let cid_lo = (cid & 0xFF) as u8;
+
+    // Function 3 = setCidReporting(cidHi, cidLo, flags, remapHi, remapLo)
+    // Setting divert=1 without forwarding effectively disables the hardware button action (e.g. DPI Up/Down)
+    let flags: u8 = if action == "disabled" { 0x03 } else { 0x02 };
+    let (remap_hi, remap_lo) = match action {
+        "left_click" => (0x00, 0x50),
+        "right_click" => (0x00, 0x51),
+        "middle_click" => (0x00, 0x52),
+        "back" => (0x00, 0x53),
+        "forward" => (0x00, 0x56),
+        _ => (0x00, 0x00),
+    };
+    hidpp_request(
+        &dev,
+        dev_idx,
+        feat_idx,
+        0x03,
+        &[cid_hi, cid_lo, flags, remap_hi, remap_lo],
+    )?;
+    Ok(format!("Updated button 0x{:04X} -> {}", cid, action))
+}
+
+pub fn parse_hex_rgb(hex: &str) -> Result<(u8, u8, u8), String> {
+    let clean = hex.trim().trim_start_matches('#');
+    if clean.len() != 6 {
+        return Err("Color must be a 6-digit hex string (e.g. #00b8fc)".into());
+    }
+    let r = u8::from_str_radix(&clean[0..2], 16).map_err(|_| "Invalid hex red")?;
+    let g = u8::from_str_radix(&clean[2..4], 16).map_err(|_| "Invalid hex green")?;
+    let b = u8::from_str_radix(&clean[4..6], 16).map_err(|_| "Invalid hex blue")?;
+    Ok((r, g, b))
+}
