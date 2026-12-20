@@ -144,10 +144,6 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
             let Some(&(_, vendor_name)) = KNOWN_VENDORS.iter().find(|&&(v, _)| v == vid) else {
                 continue;
             };
-            if seen_keys.contains(&(vid, pid)) {
-                continue;
-            }
-
             let is_hidpp_page = info.usage_page() >= 0xFF00;
             let known = if vid == LOGITECH_VID {
                 known_logitech_device(pid)
@@ -160,16 +156,18 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
             if vid != LOGITECH_VID && info.usage_page() != 0x0001 && !is_hidpp_page {
                 continue;
             }
-            seen_keys.push((vid, pid));
-
             let prod_raw = info.product_string().unwrap_or("").trim().to_string();
-            // Skip generic unnamed sub-interfaces (e.g. "HID Interface" companion endpoints on headsets)
+            // Filter generic unnamed sub-interfaces BEFORE marking (vid, pid) as seen
             if vid != LOGITECH_VID {
                 let low = prod_raw.to_lowercase();
                 if low.is_empty() || low == "hid interface" || low == "usb input device" {
                     continue;
                 }
             }
+            if seen_keys.contains(&(vid, pid)) {
+                continue;
+            }
+            seen_keys.push((vid, pid));
 
             let (name, kind, wireless) = match known {
                 Some((n, k, w)) => (n.to_string(), k.to_string(), w),
@@ -334,18 +332,28 @@ fn hidpp_request(
 
     let mut buf = [0u8; 20];
     for _ in 0..16 {
+        buf.fill(0);
         let n = dev
             .read_timeout(&mut buf, 200)
             .map_err(|e| format!("HID++ read failed: {}", e))?;
         if n == 0 {
             return Err("HID++ device timed out".into());
         }
-        // HID++ 2.0 error frame: report 0x11, feat 0xFF, orig_feat == feature_idx
-        if buf[0] == HIDPP_LONG_REPORT && buf[2] == 0xFF && buf[3] == feature_idx {
+        if n < 7 {
+            continue;
+        }
+        // HID++ 2.0 error frame: report 0x11, matching device_idx, feat 0xFF, orig_feat == feature_idx
+        if buf[0] == HIDPP_LONG_REPORT
+            && buf[1] == device_idx
+            && buf[2] == 0xFF
+            && buf[3] == feature_idx
+        {
             return Err(format!("HID++ error code 0x{:02X} for feature 0x{:02X}", buf[5], feature_idx));
         }
         if (buf[0] == HIDPP_LONG_REPORT || buf[0] == HIDPP_SHORT_REPORT)
+            && buf[1] == device_idx
             && buf[2] == feature_idx
+            && (buf[3] >> 4) == (function_id & 0x0F)
             && (buf[3] & 0x0F) == SW_ID
         {
             return Ok(buf);
@@ -474,9 +482,15 @@ pub fn apply_hidpp_rgb(pid: u16, enabled: bool, hex_color: &str) -> Result<Strin
     let dev = open_hidpp_interface(&api, pid)?;
     let (dev_idx, feat_idx) = resolve_feature_with_idx(&dev, FEAT_RGB_EFFECTS)?;
     let effect_type: u8 = if enabled { 0x01 } else { 0x00 }; // 0x01 = fixed, 0x00 = off
+    let mut applied_zones = 0u8;
     for zone in [0x00u8, 0x01u8] {
         // Function 1 = setClusterEffect(zone, effect, r, g, b, ...)
-        let _ = hidpp_request(&dev, dev_idx, feat_idx, 0x01, &[zone, effect_type, r, g, b]);
+        if hidpp_request(&dev, dev_idx, feat_idx, 0x01, &[zone, effect_type, r, g, b]).is_ok() {
+            applied_zones += 1;
+        }
+    }
+    if applied_zones == 0 {
+        return Err("Device rejected HID++ RGB write".into());
     }
     Ok(if enabled {
         format!("Applied RGB {} live to hardware", hex_color)
@@ -549,8 +563,8 @@ mod tests {
 
 pub fn parse_hex_rgb(hex: &str) -> Result<(u8, u8, u8), String> {
     let clean = hex.trim().trim_start_matches('#');
-    if clean.len() != 6 {
-        return Err("Color must be a 6-digit hex string (e.g. #00b8fc)".into());
+    if !clean.is_ascii() || clean.len() != 6 {
+        return Err("Color must be a 6-digit ASCII hex string (e.g. #FFFFFF)".into());
     }
     let r = u8::from_str_radix(&clean[0..2], 16).map_err(|_| "Invalid hex red")?;
     let g = u8::from_str_radix(&clean[2..4], 16).map_err(|_| "Invalid hex green")?;

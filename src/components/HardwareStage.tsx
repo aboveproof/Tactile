@@ -42,90 +42,33 @@ export function resolveDeviceImage(
   angle: "top" | "side" = "top",
   vendorId = 0x046d,
   kind = "mouse"
-): string | null {
+): string {
+  // Corsair headsets
+  if (vendorId === 0x1b1c && (productId === 0x0a50 || productId === 0x0a51 || kind === "headset")) {
+    return "/devices/corsair_void_elite.png";
+  }
+
+  // Logitech specific models
   if (vendorId === 0x046d) {
     if (productId === 0xc08b || productId === 0xc07d || productId === 0xc332) {
       return angle === "side" ? "/devices/g502_hero_side.png" : "/devices/g502_hero_top.png";
     }
-    if (productId === 0xc33f || kind === "keyboard") {
-      return "/devices/g915.png";
+    if (productId === 0xc099 || productId === 0xc545) return "/devices/g502_wireless.png";
+    if (productId === 0xc094 || productId === 0xc547 || productId === 0xc54d || productId === 0xc539) {
+      return "/devices/pro_x_wireless_mouse.png";
     }
+    if (productId === 0xc53f) return "/devices/g305_black.png";
+    if (productId === 0xc092 || productId === 0xc084) return "/devices/g203_black.png";
+    if (productId === 0xc083 || productId === 0xc08f) return "/devices/g403_wired.png";
+    if (productId === 0xc33f) return "/devices/g815.png";
+    if (productId === 0x0aaa || productId === 0x0aba) return "/devices/pro_headset.png";
   }
+
+  // Real studio fallbacks by device category
+  if (kind === "headset") return "/devices/pro_headset.png";
   if (kind === "keyboard") return "/devices/g915.png";
-  return null;
+  return "/devices/pro_x_wireless_mouse.png";
 }
-
-const HeadsetTechnicalSvg: React.FC<{ compact?: boolean }> = ({ compact }) => (
-  <svg
-    viewBox="0 0 220 220"
-    fill="none"
-    className={compact ? "h-48 w-48 select-none" : "h-72 w-72 select-none"}
-    aria-hidden="true"
-  >
-    {/* Headband arch */}
-    <path
-      d="M44 116 C44 54, 176 54, 176 116"
-      stroke="#3A3A44"
-      strokeWidth="12"
-      strokeLinecap="square"
-    />
-    <path
-      d="M48 116 C48 60, 172 60, 172 116"
-      stroke="#19191E"
-      strokeWidth="6"
-    />
-    {/* Left & Right angular earcups */}
-    <path
-      d="M30 108 L58 104 L62 164 L36 170 Z"
-      fill="#16161B"
-      stroke="#4A4A56"
-      strokeWidth="1.75"
-    />
-    <path
-      d="M190 108 L162 104 L158 164 L184 170 Z"
-      fill="#16161B"
-      stroke="#4A4A56"
-      strokeWidth="1.75"
-    />
-    {/* Ear cushions */}
-    <rect x="57" y="108" width="11" height="52" fill="#23232A" />
-    <rect x="152" y="108" width="11" height="52" fill="#23232A" />
-    {/* Boom microphone */}
-    <path
-      d="M42 164 L54 192 L106 196"
-      stroke="#5A5A68"
-      strokeWidth="3.5"
-      strokeLinecap="square"
-    />
-    <rect x="104" y="191" width="16" height="10" fill="#26262F" stroke="#E61919" strokeWidth="1.25" />
-    {/* Status LED */}
-    <rect x="40" y="130" width="4" height="14" fill="#E61919" />
-  </svg>
-);
-
-const GenericMouseTechnicalSvg: React.FC<{ compact?: boolean }> = ({ compact }) => (
-  <svg
-    viewBox="0 0 200 300"
-    fill="none"
-    className={compact ? "h-52 w-36 select-none" : "h-80 w-56 select-none"}
-    aria-hidden="true"
-  >
-    <rect
-      x="46"
-      y="28"
-      width="108"
-      height="244"
-      rx="46"
-      fill="#16161B"
-      stroke="#4A4A56"
-      strokeWidth="1.75"
-    />
-    <line x1="100" y1="28" x2="100" y2="124" stroke="#2D2D36" strokeWidth="1.75" />
-    <line x1="46" y1="124" x2="154" y2="124" stroke="#2D2D36" strokeWidth="1.5" />
-    <rect x="92" y="64" width="16" height="38" rx="4" fill="#26262F" stroke="#5A5A68" strokeWidth="1.4" />
-    <rect x="97" y="218" width="6" height="14" fill="#E61919" />
-  </svg>
-);
 
 export const HardwareStage: React.FC<HardwareStageProps> = ({
   deviceName,
@@ -145,20 +88,18 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
   if (compact) {
     return (
       <div className="relative flex items-center justify-center h-64 w-full select-none">
-        {imgSrc ? (
-          <img
-            src={imgSrc}
-            alt={deviceName}
-            draggable={false}
-            className={`${
-              kind === "keyboard" ? "w-64 h-auto" : "h-56 w-auto"
-            } object-contain transition-transform duration-200 ease-out group-hover:scale-[1.03]`}
-          />
-        ) : kind === "headset" ? (
-          <HeadsetTechnicalSvg compact />
-        ) : (
-          <GenericMouseTechnicalSvg compact />
-        )}
+        <img
+          src={imgSrc}
+          alt={deviceName}
+          draggable={false}
+          className={`${
+            kind === "keyboard"
+              ? "w-64 h-auto"
+              : kind === "headset"
+              ? "h-48 w-auto"
+              : "h-56 w-auto"
+          } object-contain transition-transform duration-200 ease-out group-hover:scale-[1.03]`}
+        />
       </div>
     );
   }
@@ -171,7 +112,7 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
           VIEW / {angle === "top" ? "TOP ELEVATION" : "LEFT PROFILE"}
         </span>
         {isG502 && (
-          <div className="flex border border-[#222226]">
+          <div className="flex border border-[#26262C] rounded-lg overflow-hidden">
             <button
               type="button"
               onClick={() => setAngle("top")}
@@ -186,7 +127,7 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
             <button
               type="button"
               onClick={() => setAngle("side")}
-              className={`px-3 py-1 font-mono text-[11px] uppercase tracking-[0.06em] border-l border-[#222226] transition-colors ${
+              className={`px-3 py-1 font-mono text-[11px] uppercase tracking-[0.06em] border-l border-[#26262C] transition-colors ${
                 angle === "side"
                   ? "bg-[#F2F2F5] text-[#0B0B0C] font-semibold"
                   : "bg-transparent text-[#8C8C96] hover:text-[#F2F2F5]"
@@ -198,20 +139,14 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
         )}
       </div>
 
-      {/* Real Product Photo or Technical Elevation + Precision Callout Markers */}
+      {/* Real Product Photo + Precision Callout Markers */}
       <div className="relative inline-flex items-center justify-center my-2">
-        {imgSrc ? (
-          <img
-            src={imgSrc}
-            alt={deviceName}
-            draggable={false}
-            className="h-[430px] w-auto object-contain block"
-          />
-        ) : kind === "headset" ? (
-          <HeadsetTechnicalSvg />
-        ) : (
-          <GenericMouseTechnicalSvg />
-        )}
+        <img
+          src={imgSrc}
+          alt={deviceName}
+          draggable={false}
+          className="h-[430px] w-auto object-contain block"
+        />
 
         {isG502 &&
           onSelectButton &&
@@ -226,7 +161,7 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
                 onClick={() => onSelectButton(spot.id)}
                 style={{ left: `${spot.xPct}%`, top: `${spot.yPct}%` }}
                 title={`${mapping?.label ?? spot.code}: ${mapping?.action ?? ""}`}
-                className={`absolute -translate-x-1/2 -translate-y-1/2 h-6 min-w-[28px] px-1.5 font-mono text-[10px] font-semibold tracking-[0.04em] border transition-transform duration-100 active:scale-95 ${
+                className={`absolute -translate-x-1/2 -translate-y-1/2 h-6 min-w-[30px] px-1.5 rounded-md font-mono text-[10px] font-semibold tracking-[0.04em] border transition-transform duration-100 active:scale-95 ${
                   isSelected
                     ? "bg-[#F2F2F5] text-[#0B0B0C] border-[#F2F2F5] z-20"
                     : isDisabled
@@ -245,10 +180,10 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
         <span>CLICK MARKER TO REBIND</span>
         <span className="flex items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-2 h-2 bg-[#F2F2F5]" /> ACTIVE
+            <span className="inline-block w-2 h-2 rounded-full bg-[#F2F2F5]" /> ACTIVE
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block w-2 h-2 bg-[#E61919]" /> DISABLED
+            <span className="inline-block w-2 h-2 rounded-full bg-[#E61919]" /> DISABLED
           </span>
         </span>
       </div>

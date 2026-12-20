@@ -1,0 +1,10 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "tray-popup",
+  "description": "Least-privilege capabilities for Tactile tray flyout",
+  "windows": ["tray-popup"],
+  "permissions": [
+    "core:default",
+    "core:event:default"
+  ]
+}

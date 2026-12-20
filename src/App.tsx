@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   applyDpiConfig,
@@ -26,6 +26,7 @@ import {
 } from "./api";
 import { CustomSelect } from "./components/CustomSelect";
 import { HardwareStage } from "./components/HardwareStage";
+import { NumberStepper } from "./components/NumberStepper";
 import { ToolsView } from "./components/ToolsView";
 import {
   IconArrowLeft,
@@ -99,6 +100,8 @@ export default function App() {
   const [statusLine, setStatusLine] = useState<string>("READY");
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileApp, setNewProfileApp] = useState("");
+  const openReqRef = useRef(0);
+  const rgbTimerRef = useRef<number | null>(null);
 
   const notify = (msg: string) => {
     setStatusLine(msg.toUpperCase());
@@ -121,20 +124,26 @@ export default function App() {
   };
 
   const updateTraySetting = async (patch: Partial<TraySettings>) => {
-    const next = { ...traySettings, ...patch };
-    const saved = await setTraySettings(next);
-    setTrayState(saved);
+    setTrayState((prev) => {
+      const next = { ...prev, ...patch };
+      void setTraySettings(next).then((saved) => setTrayState(saved));
+      return next;
+    });
     notify("Tray settings updated");
   };
 
   const updateAppSetting = async (patch: Partial<AppSettings>) => {
-    const next = { ...appSettings, ...patch };
-    const saved = await setAppSettings(next);
-    setAppState(saved);
+    setAppState((prev) => {
+      const next = { ...prev, ...patch };
+      void setAppSettings(next).then(async (saved) => {
+        setAppState(saved);
+        if (patch.openrgb_host !== undefined || patch.openrgb_port !== undefined) {
+          await refreshAll();
+        }
+      });
+      return next;
+    });
     notify("Settings saved");
-    if (patch.openrgb_host !== undefined || patch.openrgb_port !== undefined) {
-      await refreshAll();
-    }
   };
 
   const handleExportConfig = async () => {
@@ -177,6 +186,7 @@ export default function App() {
         if (devs[0]) await openDevice(devs[0]);
       }
     });
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
       listen<string>("navigate-tab", (e) => {
@@ -187,20 +197,24 @@ export default function App() {
         }
         void refreshAll();
       }).then((fn) => {
-        unlisten = fn;
+        if (cancelled) fn();
+        else unlisten = fn;
       });
     }
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
 
   const openDevice = async (dev: DeviceSummary) => {
+    const reqId = ++openReqRef.current;
     setSelectedDevice(dev);
     const cfg = await getDeviceConfig(dev.id, dev.name);
+    if (openReqRef.current !== reqId) return;
     setConfig(cfg);
     setSelectedButtonId(7);
-    notify(`${dev.name} LOADED`);
+    notify(`${dev.name} loaded`);
   };
 
   const handleLock800Dpi = async () => {
@@ -289,10 +303,18 @@ export default function App() {
     color: string,
     brightness: number
   ) => {
-    const res = await setRgbConfig(devId, enabled, mode, color, brightness);
-    if (res.config && config?.device_id === devId) setConfig(res.config);
-    notify(res.message);
-    await refreshAll();
+    if (config?.device_id === devId) {
+      setConfig({ ...config, rgb_enabled: enabled, rgb_mode: mode, rgb_color: color, rgb_brightness: brightness });
+    }
+    setDevices((prev) =>
+      prev.map((d) => (d.id === devId ? { ...d, rgb_enabled: enabled, rgb_color: color } : d))
+    );
+    if (rgbTimerRef.current) window.clearTimeout(rgbTimerRef.current);
+    rgbTimerRef.current = window.setTimeout(async () => {
+      const res = await setRgbConfig(devId, enabled, mode, color, brightness);
+      if (res.config && config?.device_id === devId) setConfig(res.config);
+      notify(res.message);
+    }, 100);
   };
 
   const handleCreateProfile = async () => {
@@ -395,7 +417,7 @@ export default function App() {
               type="button"
               onClick={refreshAll}
               title="Rescan USB hardware"
-              className="h-8 w-8 flex items-center justify-center border border-[#222226] bg-[#111113] text-[#86868F] hover:text-[#ECECEF] hover:border-[#3A3A44] active:scale-95 transition-transform"
+              className="h-9 w-9 rounded-lg flex items-center justify-center border border-[#26262C] bg-[#111113] text-[#8C8C96] hover:text-[#F2F2F5] hover:border-[#3E3E48] active:scale-95 transition-transform"
             >
               <IconRefresh className="w-3.5 h-3.5" />
             </button>
@@ -482,6 +504,15 @@ export default function App() {
                 {devices.map((dev) => (
                   <div
                     key={dev.id}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        if (dev.kind === "headset") setNav("audio");
+                        else void openDevice(dev);
+                      }
+                    }}
                     onClick={() => {
                       if (dev.kind === "headset") {
                         setNav("audio");
@@ -490,7 +521,7 @@ export default function App() {
                         void openDevice(dev);
                       }
                     }}
-                    className="group bg-[#111113] border border-[#222226] hover:border-[#3A3A44] hover:bg-[#141418] transition-colors p-6 flex flex-col justify-between cursor-pointer"
+                    className="group bg-[#111113] border border-[#222226] hover:border-[#3E3E48] hover:bg-[#141418] rounded-xl transition-colors p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
                   >
                     <div className="flex items-start justify-between border-b border-[#222226] pb-3">
                       <div>
@@ -553,10 +584,10 @@ export default function App() {
                               handleRgbUpdate(dev.id, !dev.rgb_enabled, "fixed", dev.rgb_color, 80)
                             }
                             title={dev.rgb_enabled ? "Lighting: ON" : "Lighting: OFF"}
-                            className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
+                            className={`h-8 w-8 rounded-lg flex items-center justify-center border transition-colors active:scale-95 ${
                               dev.rgb_enabled
                                 ? "border-[#F2F2F5] bg-[#F2F2F5] text-[#0B0B0C]"
-                                : "border-[#222226] bg-[#0B0B0C] text-[#8C8C96] hover:text-[#F2F2F5]"
+                                : "border-[#26262C] bg-[#0B0B0C] text-[#8C8C96] hover:text-[#F2F2F5]"
                             }`}
                           >
                             <IconLed className="w-4 h-4" />
@@ -565,10 +596,10 @@ export default function App() {
                             type="button"
                             onClick={() => handleOnboardToggle(dev.id, !dev.onboard_mode, 1)}
                             title={dev.onboard_mode ? "Onboard Memory: ON" : "Onboard Memory: OFF"}
-                            className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
+                            className={`h-8 w-8 rounded-lg flex items-center justify-center border transition-colors active:scale-95 ${
                               dev.onboard_mode
                                 ? "border-[#E61919] bg-[#E61919] text-[#F2F2F5]"
-                                : "border-[#222226] bg-[#0B0B0C] text-[#8C8C96] hover:text-[#F2F2F5]"
+                                : "border-[#26262C] bg-[#0B0B0C] text-[#8C8C96] hover:text-[#F2F2F5]"
                             }`}
                           >
                             <IconOnboardChip className="w-4 h-4" />
@@ -592,10 +623,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setSelectedDevice(null)}
-                  className="h-8 px-3 border border-[#222226] bg-[#111113] hover:border-[#ECECEF] font-mono text-[11px] uppercase tracking-[0.08em] inline-flex items-center gap-2 active:scale-95 transition-transform"
+                  className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] font-mono text-[11px] uppercase tracking-[0.08em] inline-flex items-center gap-2 active:scale-95 transition-transform"
                 >
                   <IconArrowLeft className="w-3.5 h-3.5" />
-                  INDEX
+                  Index
                 </button>
                 <div>
                   <h1 className="text-xl font-semibold tracking-[-0.02em] uppercase">
@@ -613,18 +644,18 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleLock800Dpi}
-                  className="h-8 px-3.5 bg-[#ECECEF] text-[#0B0B0C] hover:bg-white font-mono text-[11px] font-semibold uppercase tracking-[0.06em] inline-flex items-center gap-2 active:scale-[0.98] transition-transform"
+                  className="h-9 px-4 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] hover:bg-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98] transition-transform"
                 >
                   <IconLock className="w-3.5 h-3.5" />
-                  LOCK 800 DPI
+                  Lock 800 DPI
                 </button>
                 <button
                   type="button"
                   onClick={handleDisableDpiButtons}
-                  className="h-8 px-3.5 border border-[#E61919] bg-[#1A0D0E] text-[#ECECEF] hover:bg-[#E61919] font-mono text-[11px] font-semibold uppercase tracking-[0.06em] inline-flex items-center gap-2 active:scale-[0.98] transition-colors"
+                  className="h-9 px-4 rounded-lg border border-[#E61919] bg-[#1A0D0E] text-[#F2F2F5] hover:bg-[#E61919] text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98] transition-colors"
                 >
                   <IconBan className="w-3.5 h-3.5" />
-                  DISABLE DPI BUTTONS
+                  Disable DPI Buttons
                 </button>
               </div>
             </div>
@@ -655,7 +686,7 @@ export default function App() {
 
             {/* 01 / ASSIGNMENTS */}
             {deviceSubTab === "assignments" && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-px bg-[#222226] border border-[#222226]">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-px bg-[#222226] border border-[#222226] rounded-xl overflow-hidden">
                 <div className="lg:col-span-5 bg-[#111113] p-6">
                   <HardwareStage
                     deviceName={selectedDevice.name}
@@ -752,7 +783,7 @@ export default function App() {
 
             {/* 02 / DPI & ONBOARD */}
             {deviceSubTab === "sensitivity" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-px bg-[#222226] border border-[#222226]">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-px bg-[#222226] border border-[#222226] rounded-xl overflow-hidden">
                 <div className="bg-[#111113] p-6 space-y-5">
                   <div className="flex items-center justify-between border-b border-[#222226] pb-3">
                     <div>
@@ -899,7 +930,7 @@ export default function App() {
 
             {/* 03 / LIGHTING */}
             {deviceSubTab === "lighting" && (
-              <div className="max-w-xl bg-[#111113] border border-[#222226] p-6 space-y-6">
+              <div className="max-w-xl bg-[#111113] border border-[#222226] rounded-xl p-6 space-y-6">
                 <div className="flex items-center justify-between border-b border-[#222226] pb-4">
                   <div>
                     <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
@@ -981,91 +1012,92 @@ export default function App() {
               <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1">PROFILES</h1>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-[#222226] border border-[#222226]">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {profiles.map((p) => {
                 const active = p.id === activeProfileId;
                 return (
-                  <button
+                  <div
                     key={p.id}
-                    type="button"
-                    onClick={async () => {
-                      await selectProfile(p.id);
-                      setActiveProfileId(p.id);
-                      notify(`PROFILE ACTIVE: ${p.name}`);
-                    }}
-                    className={`p-5 text-left transition-colors ${
-                      active ? "bg-[#161619]" : "bg-[#111113] hover:bg-[#141418]"
+                    className={`p-5 rounded-xl border transition-colors ${
+                      active
+                        ? "bg-[#161619] border-[#3E3E48]"
+                        : "bg-[#111113] border-[#222226] hover:border-[#32323A]"
                     }`}
                   >
                     <div className="flex items-center justify-between mb-2">
-                      <span className="text-sm font-semibold uppercase tracking-[-0.01em]">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await selectProfile(p.id);
+                          setActiveProfileId(p.id);
+                          await refreshAll();
+                          notify(`Profile active: ${p.name}`);
+                        }}
+                        className="text-sm font-semibold text-[#F2F2F5] hover:underline text-left"
+                      >
                         {p.name}
-                      </span>
+                      </button>
                       <div className="flex items-center gap-3">
                         {active && (
-                          <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#E61919] font-semibold">
+                          <span className="font-mono text-[11px] text-[#E61919] font-semibold">
                             ACTIVE
                           </span>
                         )}
                         {profiles.length > 1 && (
-                          <span
-                            role="button"
-                            onClick={async (e) => {
-                              e.stopPropagation();
-                              const updated = await deleteProfile(p.id);
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const [newActive, updated] = await deleteProfile(p.id);
+                              setActiveProfileId(newActive);
                               setProfiles(updated);
                               notify(`Deleted ${p.name}`);
                             }}
-                            className="font-mono text-[10px] text-[#8C8C96] hover:text-[#E61919]"
+                            className="font-mono text-[11px] text-[#8C8C96] hover:text-[#E61919]"
                           >
-                            DELETE
-                          </span>
+                            Delete
+                          </button>
                         )}
                       </div>
                     </div>
-                    <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#86868F] tabular">
-                      {p.locked_dpi ? `${p.locked_dpi} DPI` : "MULTI-STAGE"} / {p.polling_rate} HZ /{" "}
-                      {p.disable_dpi_buttons ? "DPI KEYS OFF" : "DPI KEYS ON"}
+                    <p className="font-mono text-xs text-[#9A9AA6] tabular">
+                      {p.locked_dpi ? `${p.locked_dpi} DPI` : "Multi-stage"} · {p.polling_rate} Hz ·{" "}
+                      {p.disable_dpi_buttons ? "DPI keys off" : "DPI keys on"}
                     </p>
                     {p.app_match && (
-                      <p className="font-mono text-[10px] text-[#6E6E78] mt-2">
-                        TARGET: {p.app_match}
+                      <p className="font-mono text-[11px] text-[#8C8C96] mt-2">
+                        Target: {p.app_match}
                       </p>
                     )}
-                  </button>
+                  </div>
                 );
               })}
             </div>
 
-            <div className="bg-[#111113] border border-[#222226] p-5 flex flex-wrap items-end gap-3">
+            <div className="bg-[#111113] border border-[#222226] rounded-xl p-5 flex flex-wrap items-end gap-3">
               <div className="flex-1 min-w-[200px]">
-                <label className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] block mb-1.5">
-                  NEW PROFILE NAME
-                </label>
+                <label className="text-xs text-[#9A9AA6] block mb-1.5">New Profile Name</label>
                 <input
                   value={newProfileName}
                   onChange={(e) => setNewProfileName(e.target.value)}
-                  placeholder="VALORANT 800 DPI"
-                  className="w-full h-9 px-3 bg-[#0B0B0C] border border-[#222226] font-mono text-xs focus:outline-none focus:border-[#ECECEF]"
+                  placeholder="Valorant 800 DPI"
+                  className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs focus:outline-none focus:border-[#F2F2F5]"
                 />
               </div>
               <div className="w-52">
-                <label className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] block mb-1.5">
-                  PROCESS MATCH (OPTIONAL)
-                </label>
+                <label className="text-xs text-[#9A9AA6] block mb-1.5">Process Match (optional)</label>
                 <input
                   value={newProfileApp}
                   onChange={(e) => setNewProfileApp(e.target.value)}
                   placeholder="cs2"
-                  className="w-full h-9 px-3 bg-[#0B0B0C] border border-[#222226] font-mono text-xs focus:outline-none focus:border-[#ECECEF]"
+                  className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs focus:outline-none focus:border-[#F2F2F5]"
                 />
               </div>
               <button
                 type="button"
                 onClick={handleCreateProfile}
-                className="h-9 px-5 bg-[#ECECEF] text-[#0B0B0C] font-mono text-[11px] font-semibold uppercase tracking-[0.08em] active:scale-[0.98] transition-transform"
+                className="h-9 px-5 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] text-xs font-semibold active:scale-[0.98] transition-transform"
               >
-                SAVE PROFILE
+                Save Profile
               </button>
             </div>
           </div>
@@ -1091,7 +1123,7 @@ export default function App() {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-[#222226] border border-[#222226]">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {(backends?.audio.presets ?? []).map((preset) => {
                 const isActive =
                   preset.id === backends?.audio.active_input_preset ||
@@ -1109,8 +1141,10 @@ export default function App() {
                       notify(msg);
                       await refreshAll();
                     }}
-                    className={`p-5 text-left transition-colors ${
-                      isActive ? "bg-[#161619]" : "bg-[#111113] hover:bg-[#141418]"
+                    className={`p-5 rounded-xl border text-left transition-colors ${
+                      isActive
+                        ? "bg-[#161619] border-[#3E3E48]"
+                        : "bg-[#111113] border-[#222226] hover:border-[#32323A]"
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1.5">
@@ -1141,21 +1175,21 @@ export default function App() {
               <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1">OPENRGB</h1>
             </div>
 
-            <div className="bg-[#111113] border border-[#222226] p-6 flex items-center justify-between">
+            <div className="bg-[#111113] border border-[#222226] rounded-xl p-6 flex items-center justify-between">
               <div>
                 <p className="font-mono text-xs uppercase font-semibold">
-                  {backends?.openrgb.connected ? "SDK CONNECTED" : "SDK OFFLINE"}
+                  {backends?.openrgb.connected ? "SDK Connected" : "SDK Offline"}
                 </p>
-                <p className="font-mono text-[11px] text-[#86868F] mt-1">
-                  {backends?.openrgb.message ?? "Checking 127.0.0.1:6742..."}
+                <p className="font-mono text-xs text-[#9A9AA6] mt-1">
+                  {backends?.openrgb.message ?? `Checking ${appSettings.openrgb_host}:${appSettings.openrgb_port}...`}
                 </p>
               </div>
               <button
                 type="button"
                 onClick={refreshAll}
-                className="h-8 px-4 border border-[#222226] bg-[#0B0B0C] hover:border-[#ECECEF] font-mono text-[11px] uppercase tracking-[0.08em]"
+                className="h-9 px-4 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-xs"
               >
-                PROBE
+                Probe
               </button>
             </div>
           </div>
@@ -1179,11 +1213,11 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void handleExportConfig()}
-                  className="h-8 px-3.5 border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5]"
+                  className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5]"
                 >
                   Export JSON
                 </button>
-                <label className="h-8 px-3.5 border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] inline-flex items-center cursor-pointer">
+                <label className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] inline-flex items-center cursor-pointer">
                   Import JSON
                   <input type="file" accept=".json" onChange={handleImportConfig} className="hidden" />
                 </label>
@@ -1191,7 +1225,7 @@ export default function App() {
             </div>
 
             {/* Startup & Tray */}
-            <div className="bg-[#111113] border border-[#222226] divide-y divide-[#222226]">
+            <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
               <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
                 Startup & System Tray
               </div>
@@ -1205,7 +1239,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void updateAppSetting({ launch_at_login: !appSettings.launch_at_login })}
-                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
                     appSettings.launch_at_login
                       ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
                       : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
@@ -1224,7 +1258,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void updateTraySetting({ close_to_tray: !traySettings.close_to_tray })}
-                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
                     traySettings.close_to_tray
                       ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
                       : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
@@ -1243,7 +1277,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void updateTraySetting({ start_minimized: !traySettings.start_minimized })}
-                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
                     traySettings.start_minimized
                       ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
                       : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
@@ -1262,7 +1296,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void updateTraySetting({ show_tray_icon: !traySettings.show_tray_icon })}
-                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
                     traySettings.show_tray_icon
                       ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
                       : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
@@ -1274,7 +1308,7 @@ export default function App() {
             </div>
 
             {/* Hardware Defaults */}
-            <div className="bg-[#111113] border border-[#222226] divide-y divide-[#222226]">
+            <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
               <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
                 Hardware & Profile Defaults
               </div>
@@ -1288,7 +1322,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void updateAppSetting({ prefer_onboard_memory: !appSettings.prefer_onboard_memory })}
-                  className={`h-7 px-3.5 font-mono text-[11px] font-semibold border transition-colors ${
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
                     appSettings.prefer_onboard_memory
                       ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
                       : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
@@ -1346,21 +1380,23 @@ export default function App() {
                     value={appSettings.openrgb_host}
                     onChange={(e) => setAppState({ ...appSettings, openrgb_host: e.target.value })}
                     onBlur={() => void updateAppSetting({ openrgb_host: appSettings.openrgb_host })}
-                    className="h-8 w-36 px-2.5 bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5]"
+                    className="h-9 w-36 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5] focus:outline-none focus:border-[#F2F2F5]"
                   />
-                  <input
-                    type="number"
+                  <NumberStepper
+                    ariaLabel="OpenRGB Port"
                     value={appSettings.openrgb_port}
-                    onChange={(e) => setAppState({ ...appSettings, openrgb_port: Number(e.target.value) || 6742 })}
-                    onBlur={() => void updateAppSetting({ openrgb_port: appSettings.openrgb_port })}
-                    className="h-8 w-20 px-2.5 bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5]"
+                    min={1024}
+                    max={65535}
+                    step={1}
+                    onChange={(port) => void updateAppSetting({ openrgb_port: port })}
+                    className="w-32"
                   />
                 </div>
               </div>
             </div>
 
             {/* Runtime Backends */}
-            <dl className="bg-[#111113] border border-[#222226] divide-y divide-[#222226] font-mono text-xs">
+            <dl className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226] font-mono text-xs">
               <div className="p-4 flex items-center justify-between">
                 <dt className="text-[#86868F]">HID++ 2.0 (DIRECT USB / HIDAPI)</dt>
                 <dd className="text-[#ECECEF]">ONLINE</dd>

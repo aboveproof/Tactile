@@ -119,6 +119,63 @@ impl Default for AppStore {
     }
 }
 
+impl AppStore {
+    pub fn sanitize(&mut self) {
+        if self.profiles.is_empty() {
+            self.profiles = AppStore::default().profiles;
+        }
+        self.profiles.truncate(64);
+        for p in &mut self.profiles {
+            p.name = p.name.trim().chars().take(64).collect();
+            if p.name.is_empty() {
+                p.name = "Profile".into();
+            }
+            if let Some(dpi) = p.locked_dpi {
+                p.locked_dpi = Some(dpi.clamp(100, 25600));
+            }
+            if !matches!(p.polling_rate, 125 | 250 | 500 | 1000) {
+                p.polling_rate = 1000;
+            }
+        }
+        if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
+            self.active_profile_id = self.profiles[0].id.clone();
+        }
+        for cfg in self.device_configs.values_mut() {
+            if cfg.dpi_stages.is_empty() {
+                cfg.dpi_stages = vec![800];
+            }
+            cfg.dpi_stages.truncate(5);
+            for d in &mut cfg.dpi_stages {
+                *d = (*d).clamp(100, 25600);
+            }
+            cfg.active_stage = cfg.active_stage.min(cfg.dpi_stages.len() - 1);
+            if !matches!(cfg.polling_rate, 125 | 250 | 500 | 1000) {
+                cfg.polling_rate = 1000;
+            }
+            cfg.onboard_slot = cfg.onboard_slot.clamp(1, 5);
+            cfg.rgb_brightness = cfg.rgb_brightness.min(100);
+        }
+        // Prevent tray lockout: if tray icon is disabled, never hide window to tray
+        if !self.tray.show_tray_icon {
+            self.tray.close_to_tray = false;
+            self.tray.start_minimized = false;
+        }
+        if !matches!(self.settings.dpi_step, 25 | 50 | 100) {
+            self.settings.dpi_step = 50;
+        }
+        if !matches!(self.settings.default_polling_rate, 125 | 250 | 500 | 1000) {
+            self.settings.default_polling_rate = 1000;
+        }
+        self.settings.low_battery_threshold = self.settings.low_battery_threshold.clamp(5, 50);
+        if self.settings.openrgb_port < 1024 {
+            self.settings.openrgb_port = 6742;
+        }
+        if self.settings.openrgb_host.trim().is_empty() {
+            self.settings.openrgb_host = "127.0.0.1".into();
+        }
+    }
+}
+
 pub fn store_path() -> PathBuf {
     let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
     base.join("tactile").join("store.json")
@@ -127,7 +184,8 @@ pub fn store_path() -> PathBuf {
 pub fn load_store() -> AppStore {
     let path = store_path();
     if let Ok(raw) = fs::read_to_string(&path) {
-        if let Ok(parsed) = serde_json::from_str::<AppStore>(&raw) {
+        if let Ok(mut parsed) = serde_json::from_str::<AppStore>(&raw) {
+            parsed.sanitize();
             return parsed;
         }
     }
@@ -143,5 +201,7 @@ pub fn save_store(store: &AppStore) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| format!("Failed serializing store: {}", e))?;
-    fs::write(&path, json).map_err(|e| format!("Failed writing store: {}", e))
+    let tmp_path = path.with_extension("json.tmp");
+    fs::write(&tmp_path, json).map_err(|e| format!("Failed writing temp store: {}", e))?;
+    fs::rename(&tmp_path, &path).map_err(|e| format!("Failed committing store: {}", e))
 }

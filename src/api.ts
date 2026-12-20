@@ -261,10 +261,13 @@ export async function setAppSettings(settings: AppSettings): Promise<AppSettings
   return { ...mockAppSettings };
 }
 
-export async function deleteProfile(profileId: string): Promise<ProfileRecord[]> {
-  if (isTauri) return invoke<ProfileRecord[]>("delete_profile", { profileId });
+export async function deleteProfile(profileId: string): Promise<[string, ProfileRecord[]]> {
+  if (isTauri) return invoke<[string, ProfileRecord[]]>("delete_profile", { profileId });
   mockProfiles = mockProfiles.filter((p) => p.id !== profileId);
-  return mockProfiles;
+  if (mockActiveProfile === profileId && mockProfiles[0]) {
+    mockActiveProfile = mockProfiles[0].id;
+  }
+  return [mockActiveProfile, mockProfiles];
 }
 
 export async function exportStoreJson(): Promise<string> {

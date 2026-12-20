@@ -31,14 +31,17 @@ export const TrayPopup: React.FC = () => {
 
   useEffect(() => {
     void load();
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     listen("tray-opened", () => {
       void load();
       setFeedback(null);
     }).then((fn) => {
-      unlisten = fn;
+      if (cancelled) fn();
+      else unlisten = fn;
     });
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
@@ -65,7 +68,7 @@ export const TrayPopup: React.FC = () => {
   };
 
   return (
-    <div className="h-screen w-screen bg-[#0B0B0C] text-[#ECECEF] border border-[#2C2C34] flex flex-col justify-between select-none overflow-hidden">
+    <div className="h-screen w-screen bg-[#0B0B0C] text-[#ECECEF] border border-[#2C2C34] rounded-xl flex flex-col justify-between select-none overflow-hidden">
       {/* Device Summary Header */}
       <div>
         <div

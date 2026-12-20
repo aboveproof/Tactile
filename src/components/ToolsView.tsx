@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CustomSelect } from "./CustomSelect";
+import { NumberStepper } from "./NumberStepper";
 
 interface ToolsViewProps {
   activeDpi: number;
@@ -96,6 +97,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
         setPeakHz((p) => Math.max(p, hz));
         setAvgMs(Number((1000 / Math.max(1, hz)).toFixed(2)));
         historyRef.current = [...historyRef.current.slice(-79), hz];
+        drawGraph();
       }
     }
   };
@@ -158,13 +160,13 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
   const [dpiInput, setDpiInput] = useState<number>(activeDpi || 800);
   const [fromGame, setFromGame] = useState<string>("cs2");
   const [toGame, setToGame] = useState<string>("valorant");
-  const [sensInput, setSensInput] = useState<string>("1.25");
+  const [sensInput, setSensInput] = useState<number>(1.25);
 
   useEffect(() => {
     if (activeDpi > 0) setDpiInput(activeDpi);
   }, [activeDpi]);
 
-  const parsedSens = Math.max(0.001, Number(sensInput) || 0);
+  const parsedSens = Math.max(0.001, sensInput || 0.001);
   const fromYaw = GAMES.find((g) => g.id === fromGame)?.yaw ?? 0.022;
   const toYaw = GAMES.find((g) => g.id === toGame)?.yaw ?? 0.07;
   const edpi = Math.round(dpiInput * parsedSens);
@@ -186,7 +188,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
       {/* Row 1: Polling Rate Tester + Microswitch Tester */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Polling Rate Meter */}
-        <div className="bg-[#111113] border border-[#222226] flex flex-col">
+        <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden flex flex-col">
           <div className="p-5 border-b border-[#222226] flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-[#F2F2F5]">USB Polling Rate Tester</h2>
@@ -197,7 +199,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
             <button
               type="button"
               onClick={resetHz}
-              className="h-7 px-3 border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#B4B4BE] hover:text-[#F2F2F5]"
+              className="h-8 px-3 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#B4B4BE] hover:text-[#F2F2F5] transition-colors"
             >
               Reset
             </button>
@@ -207,7 +209,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
             onPointerEnter={() => setHzTracking(true)}
             onPointerLeave={() => setHzTracking(false)}
             onPointerMove={handlePointerMove}
-            className={`m-5 h-36 border flex flex-col items-center justify-center relative cursor-crosshair transition-colors ${
+            className={`m-5 h-36 rounded-lg overflow-hidden border flex flex-col items-center justify-center relative cursor-crosshair transition-colors ${
               hzTracking ? "border-[#F2F2F5] bg-[#0B0B0C]" : "border-[#26262C] bg-[#0D0D10]"
             }`}
           >
@@ -239,7 +241,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
         </div>
 
         {/* Double-Click Switch Health Tester */}
-        <div className="bg-[#111113] border border-[#222226] flex flex-col">
+        <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden flex flex-col">
           <div className="p-5 border-b border-[#222226] flex items-center justify-between">
             <div>
               <h2 className="text-sm font-semibold text-[#F2F2F5]">Switch & Double-Click Tester</h2>
@@ -250,7 +252,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
             <button
               type="button"
               onClick={resetSwitches}
-              className="h-7 px-3 border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#B4B4BE] hover:text-[#F2F2F5]"
+              className="h-8 px-3 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#B4B4BE] hover:text-[#F2F2F5] transition-colors"
             >
               Reset
             </button>
@@ -258,8 +260,12 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
 
           <div
             onMouseDown={handleSwitchDown}
+            onMouseUp={(e) => {
+              if (e.button >= 3) e.preventDefault();
+            }}
+            onAuxClick={(e) => e.preventDefault()}
             onContextMenu={(e) => e.preventDefault()}
-            className="m-5 h-20 border border-[#26262C] hover:border-[#F2F2F5] bg-[#0B0B0C] flex items-center justify-center cursor-pointer select-none transition-colors"
+            className="m-5 h-20 rounded-lg border border-[#26262C] hover:border-[#F2F2F5] bg-[#0B0B0C] flex items-center justify-center cursor-pointer select-none transition-colors"
           >
             <span className="text-xs font-medium text-[#B4B4BE]">
               Click any mouse button here (Left / Right / Middle / Side)
@@ -286,7 +292,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
       </div>
 
       {/* Row 2: eDPI & cm/360° Converter */}
-      <div className="bg-[#111113] border border-[#222226] p-6 space-y-5">
+      <div className="bg-[#111113] border border-[#222226] rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#222226] pb-4">
           <div>
             <h2 className="text-sm font-semibold text-[#F2F2F5]">eDPI & cm/360° Converter</h2>
@@ -299,14 +305,13 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
           <div>
             <label className="text-xs text-[#9A9AA6] block mb-1.5">Mouse DPI</label>
-            <input
-              type="number"
+            <NumberStepper
+              ariaLabel="Mouse DPI"
+              value={dpiInput}
               min={100}
               max={25600}
               step={50}
-              value={dpiInput}
-              onChange={(e) => setDpiInput(Math.max(100, Number(e.target.value) || 800))}
-              className="w-full h-8 px-3 bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5] focus:outline-none focus:border-[#F2F2F5]"
+              onChange={setDpiInput}
             />
           </div>
           <div>
@@ -320,12 +325,14 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
           </div>
           <div>
             <label className="text-xs text-[#9A9AA6] block mb-1.5">In-Game Sensitivity</label>
-            <input
-              type="number"
-              step="0.01"
+            <NumberStepper
+              ariaLabel="In-Game Sensitivity"
               value={sensInput}
-              onChange={(e) => setSensInput(e.target.value)}
-              className="w-full h-8 px-3 bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5] focus:outline-none focus:border-[#F2F2F5]"
+              min={0.01}
+              max={50}
+              step={0.05}
+              decimals={2}
+              onChange={setSensInput}
             />
           </div>
           <div>
@@ -339,7 +346,7 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
           </div>
         </div>
 
-        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#222226] border border-[#222226] font-mono tabular">
+        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-[#222226] border border-[#222226] rounded-lg overflow-hidden font-mono tabular">
           <div className="bg-[#0B0B0C] p-4">
             <dt className="text-[11px] text-[#8C8C96]">Converted Sens</dt>
             <dd className="text-lg font-semibold text-[#F2F2F5] mt-1">{convertedSens.toFixed(3)}</dd>
