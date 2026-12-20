@@ -225,14 +225,23 @@ export default function App() {
     await refreshAll();
   };
 
-  const handleDpiChange = async (stageIndex: number, value: number) => {
+  const handleDpiPreview = (stageIndex: number, value: number) => {
+    if (!config) return;
+    const stages = [...config.dpi_stages];
+    stages[stageIndex] = value;
+    setConfig({ ...config, dpi_stages: stages, active_stage: stageIndex });
+  };
+
+  const handleDpiCommit = async (stageIndex: number, value: number) => {
     if (!config) return;
     const stages = [...config.dpi_stages];
     stages[stageIndex] = value;
     const res = await applyDpiConfig(config.device_id, stages, stageIndex);
     if (res.config) setConfig(res.config);
+    setDevices((prev) =>
+      prev.map((d) => (d.id === config.device_id ? { ...d, active_dpi: value } : d))
+    );
     notify(res.message);
-    await refreshAll();
   };
 
   const handleAddStage = async () => {
@@ -473,7 +482,14 @@ export default function App() {
                 {devices.map((dev) => (
                   <div
                     key={dev.id}
-                    onClick={() => openDevice(dev)}
+                    onClick={() => {
+                      if (dev.kind === "headset") {
+                        setNav("audio");
+                        notify(`${dev.name} audio controls`);
+                      } else {
+                        void openDevice(dev);
+                      }
+                    }}
                     className="group bg-[#111113] border border-[#222226] hover:border-[#3A3A44] hover:bg-[#141418] transition-colors p-6 flex flex-col justify-between cursor-pointer"
                   >
                     <div className="flex items-start justify-between border-b border-[#222226] pb-3">
@@ -481,15 +497,15 @@ export default function App() {
                         <h2 className="text-base font-semibold tracking-[-0.01em] uppercase">
                           {dev.name}
                         </h2>
-                        <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#6E6E78] mt-1 tabular">
+                        <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#8C8C96] mt-1 tabular">
                           {dev.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
-                          {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} /{" "}
-                          {dev.connected ? "USB LIVE" : "OFFLINE PREVIEW"}
+                          {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} ·{" "}
+                          {dev.connected ? "USB Live" : "Demo"}
                         </p>
                       </div>
                       <span
                         className={`inline-block w-2 h-2 mt-1.5 ${
-                          dev.connected ? "bg-[#ECECEF]" : "bg-[#E61919]"
+                          dev.connected ? "bg-[#F2F2F5]" : "bg-[#E61919]"
                         }`}
                         title={dev.connected ? "Connected over USB" : "Demo preview"}
                       />
@@ -500,47 +516,65 @@ export default function App() {
                         compact
                         deviceName={dev.name}
                         productId={dev.product_id}
+                        vendorId={dev.vendor_id}
+                        kind={dev.kind}
                       />
                     </div>
 
                     <div className="flex items-center justify-between pt-3 border-t border-[#222226]">
-                      <div className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#86868F] tabular">
-                        <span className="text-[#ECECEF] font-semibold">{dev.active_dpi}</span> DPI
-                        <span className="mx-2 text-[#32323A]">/</span>
-                        <span className="text-[#ECECEF] font-semibold">{dev.polling_rate}</span> HZ
+                      <div className="font-mono text-xs text-[#9A9AA6] tabular">
+                        {dev.kind === "headset" ? (
+                          <span>
+                            <span className="text-[#F2F2F5] font-semibold">AUDIO</span> ·{" "}
+                            {dev.wireless ? "WIRELESS" : "USB"}
+                          </span>
+                        ) : dev.kind === "keyboard" ? (
+                          <span>
+                            <span className="text-[#F2F2F5] font-semibold">KEYBOARD</span> ·{" "}
+                            {dev.wireless ? "WIRELESS" : "USB"}
+                          </span>
+                        ) : (
+                          <span>
+                            <span className="text-[#F2F2F5] font-semibold">{dev.active_dpi}</span> DPI
+                            <span className="mx-2 text-[#32323A]">/</span>
+                            <span className="text-[#F2F2F5] font-semibold">{dev.polling_rate}</span> HZ
+                          </span>
+                        )}
                       </div>
 
-                      <div
-                        className="flex items-center gap-1"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleRgbUpdate(dev.id, !dev.rgb_enabled, "fixed", dev.rgb_color, 80)
-                          }
-                          title={dev.rgb_enabled ? "Lighting: ON" : "Lighting: OFF"}
-                          className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
-                            dev.rgb_enabled
-                              ? "border-[#ECECEF] bg-[#ECECEF] text-[#0B0B0C]"
-                              : "border-[#222226] bg-[#0B0B0C] text-[#6E6E78] hover:text-[#ECECEF]"
-                          }`}
+                      {dev.kind === "mouse" && (
+                        <div
+                          className="flex items-center gap-1"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <IconLed className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOnboardToggle(dev.id, !dev.onboard_mode, 1)}
-                          title={dev.onboard_mode ? "Onboard Memory: ON" : "Onboard Memory: OFF"}
-                          className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
-                            dev.onboard_mode
-                              ? "border-[#E61919] bg-[#E61919] text-[#ECECEF]"
-                              : "border-[#222226] bg-[#0B0B0C] text-[#6E6E78] hover:text-[#ECECEF]"
-                          }`}
-                        >
-                          <IconOnboardChip className="w-4 h-4" />
-                        </button>
-                      </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleRgbUpdate(dev.id, !dev.rgb_enabled, "fixed", dev.rgb_color, 80)
+                            }
+                            title={dev.rgb_enabled ? "Lighting: ON" : "Lighting: OFF"}
+                            className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
+                              dev.rgb_enabled
+                                ? "border-[#F2F2F5] bg-[#F2F2F5] text-[#0B0B0C]"
+                                : "border-[#222226] bg-[#0B0B0C] text-[#8C8C96] hover:text-[#F2F2F5]"
+                            }`}
+                          >
+                            <IconLed className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOnboardToggle(dev.id, !dev.onboard_mode, 1)}
+                            title={dev.onboard_mode ? "Onboard Memory: ON" : "Onboard Memory: OFF"}
+                            className={`h-8 w-8 flex items-center justify-center border transition-colors active:scale-95 ${
+                              dev.onboard_mode
+                                ? "border-[#E61919] bg-[#E61919] text-[#F2F2F5]"
+                                : "border-[#222226] bg-[#0B0B0C] text-[#8C8C96] hover:text-[#F2F2F5]"
+                            }`}
+                          >
+                            <IconOnboardChip className="w-4 h-4" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -626,6 +660,8 @@ export default function App() {
                   <HardwareStage
                     deviceName={selectedDevice.name}
                     productId={selectedDevice.product_id}
+                    vendorId={selectedDevice.vendor_id}
+                    kind={selectedDevice.kind}
                     buttons={config.buttons}
                     selectedButtonId={selectedButtonId}
                     onSelectButton={setSelectedButtonId}
@@ -748,8 +784,8 @@ export default function App() {
                             ) : (
                               <button
                                 type="button"
-                                onClick={() => handleDpiChange(idx, dpi)}
-                                className="text-[#86868F] hover:text-[#ECECEF]"
+                                onClick={() => void handleDpiCommit(idx, dpi)}
+                                className="text-[#8C8C96] hover:text-[#F2F2F5]"
                               >
                                 SELECT
                               </button>
@@ -771,7 +807,13 @@ export default function App() {
                           max={6400}
                           step={appSettings.dpi_step || 50}
                           value={dpi}
-                          onChange={(e) => handleDpiChange(idx, Number(e.target.value))}
+                          onChange={(e) => handleDpiPreview(idx, Number(e.target.value))}
+                          onPointerUp={(e) =>
+                            void handleDpiCommit(idx, Number((e.target as HTMLInputElement).value))
+                          }
+                          onKeyUp={(e) =>
+                            void handleDpiCommit(idx, Number((e.target as HTMLInputElement).value))
+                          }
                           className="hw-slider"
                         />
                       </div>

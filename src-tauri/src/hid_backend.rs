@@ -162,18 +162,23 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
             }
             seen_keys.push((vid, pid));
 
+            let prod_raw = info.product_string().unwrap_or("").trim().to_string();
+            // Skip generic unnamed sub-interfaces (e.g. "HID Interface" companion endpoints on headsets)
+            if vid != LOGITECH_VID {
+                let low = prod_raw.to_lowercase();
+                if low.is_empty() || low == "hid interface" || low == "usb input device" {
+                    continue;
+                }
+            }
+
             let (name, kind, wireless) = match known {
                 Some((n, k, w)) => (n.to_string(), k.to_string(), w),
                 None => {
-                    let prod = info
-                        .product_string()
-                        .unwrap_or("USB Peripheral")
-                        .trim()
-                        .to_string();
+                    let prod = prod_raw;
                     let lower = prod.to_lowercase();
                     let guessed_kind = if lower.contains("keyboard") || lower.contains("wooting") || lower.contains("keychron") {
                         "keyboard"
-                    } else if lower.contains("headset") || lower.contains("audio") || lower.contains("arctis") {
+                    } else if lower.contains("headset") || lower.contains("void") || lower.contains("audio") || lower.contains("arctis") || lower.contains("virtuoso") {
                         "headset"
                     } else {
                         "mouse"
@@ -196,8 +201,13 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 format!("usb-{:04x}-{:04x}", vid, pid)
             };
             let cfg = configs.get(&id);
-            let active_dpi = cfg
-                .and_then(|c| c.dpi_stages.get(c.active_stage).copied())
+            let live_dpi = if vid == LOGITECH_VID && kind == "mouse" {
+                read_hidpp_dpi(pid).ok()
+            } else {
+                None
+            };
+            let active_dpi = live_dpi
+                .or_else(|| cfg.and_then(|c| c.dpi_stages.get(c.active_stage).copied()))
                 .unwrap_or(800);
 
             let battery_percent = if vid == LOGITECH_VID && wireless {
@@ -264,7 +274,31 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
 }
 
 fn open_hidpp_interface(api: &HidApi, pid: u16) -> Result<HidDevice, String> {
-    // Open the vendor-defined HID++ 2.0 interface (usage_page 0xFF00) first
+    // Priority 1: HID++ 2.0 LONG report collection (usage_page 0xFF00, usage 0x0002 -> 20-byte 0x11 reports!)
+    for info in api.device_list() {
+        if info.vendor_id() == LOGITECH_VID
+            && info.product_id() == pid
+            && info.usage_page() == 0xFF00
+            && info.usage() == 0x0002
+        {
+            if let Ok(dev) = info.open_device(api) {
+                return Ok(dev);
+            }
+        }
+    }
+    // Priority 2: Any vendor usage_page >= 0xFF00 with usage == 0x0002
+    for info in api.device_list() {
+        if info.vendor_id() == LOGITECH_VID
+            && info.product_id() == pid
+            && info.usage_page() >= 0xFF00
+            && info.usage() == 0x0002
+        {
+            if let Ok(dev) = info.open_device(api) {
+                return Ok(dev);
+            }
+        }
+    }
+    // Priority 3: Fallback to any vendor-defined HID++ interface
     for info in api.device_list() {
         if info.vendor_id() == LOGITECH_VID
             && info.product_id() == pid
@@ -299,12 +333,16 @@ fn hidpp_request(
         .map_err(|e| format!("HID++ write failed: {}", e))?;
 
     let mut buf = [0u8; 20];
-    for _ in 0..8 {
+    for _ in 0..16 {
         let n = dev
-            .read_timeout(&mut buf, 250)
+            .read_timeout(&mut buf, 200)
             .map_err(|e| format!("HID++ read failed: {}", e))?;
         if n == 0 {
             return Err("HID++ device timed out".into());
+        }
+        // HID++ 2.0 error frame: report 0x11, feat 0xFF, orig_feat == feature_idx
+        if buf[0] == HIDPP_LONG_REPORT && buf[2] == 0xFF && buf[3] == feature_idx {
+            return Err(format!("HID++ error code 0x{:02X} for feature 0x{:02X}", buf[5], feature_idx));
         }
         if (buf[0] == HIDPP_LONG_REPORT || buf[0] == HIDPP_SHORT_REPORT)
             && buf[2] == feature_idx
@@ -316,6 +354,20 @@ fn hidpp_request(
     Err("No matching HID++ response received".into())
 }
 
+fn resolve_feature_with_idx(dev: &HidDevice, feature_id: u16) -> Result<(u8, u8), String> {
+    let hi = ((feature_id >> 8) & 0xFF) as u8;
+    let lo = (feature_id & 0xFF) as u8;
+    for dev_idx in [HIDPP_DEVICE_INDEX_WIRED, 0x01u8] {
+        if let Ok(resp) = hidpp_request(dev, dev_idx, 0x00, 0x00, &[hi, lo, 0x00]) {
+            let idx = resp[4];
+            if idx != 0 {
+                return Ok((dev_idx, idx));
+            }
+        }
+    }
+    Err(format!("Feature 0x{:04X} not supported or device did not respond", feature_id))
+}
+
 fn resolve_feature_index(dev: &HidDevice, device_idx: u8, feature_id: u16) -> Result<u8, String> {
     let hi = ((feature_id >> 8) & 0xFF) as u8;
     let lo = (feature_id & 0xFF) as u8;
@@ -325,6 +377,16 @@ fn resolve_feature_index(dev: &HidDevice, device_idx: u8, feature_id: u16) -> Re
         return Err(format!("Feature 0x{:04X} not supported by device", feature_id));
     }
     Ok(idx)
+}
+
+/// Read live DPI from a connected Logitech HID++ 2.0 mouse (feature 0x2201, fn 0x02 getSensorDpi).
+pub fn read_hidpp_dpi(pid: u16) -> Result<u16, String> {
+    let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
+    let dev = open_hidpp_interface(&api, pid)?;
+    let (dev_idx, feat_idx) = resolve_feature_with_idx(&dev, FEAT_ADJUSTABLE_DPI)?;
+    let resp = hidpp_request(&dev, dev_idx, feat_idx, 0x02, &[0x00])?;
+    let dpi = u16::from_be_bytes([resp[5], resp[6]]);
+    Ok(dpi)
 }
 
 fn query_hidpp_battery(api: &HidApi, pid: u16) -> Result<Option<u8>, String> {
@@ -352,13 +414,20 @@ fn query_hidpp_battery(api: &HidApi, pid: u16) -> Result<Option<u8>, String> {
 pub fn apply_hidpp_dpi(pid: u16, dpi: u16) -> Result<String, String> {
     let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
     let dev = open_hidpp_interface(&api, pid)?;
-    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
-    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_ADJUSTABLE_DPI)?;
+    // If device is locked in Onboard Mode (0x8100), switch to Host Mode so setSensorDpi takes effect immediately
+    if let Ok((dev_idx, ob_idx)) = resolve_feature_with_idx(&dev, FEAT_ONBOARD_PROFILES) {
+        if let Ok(mode_resp) = hidpp_request(&dev, dev_idx, ob_idx, 0x02, &[]) {
+            if mode_resp[4] == 0x01 {
+                let _ = hidpp_request(&dev, dev_idx, ob_idx, 0x01, &[0x02]);
+            }
+        }
+    }
+    let (dev_idx, feat_idx) = resolve_feature_with_idx(&dev, FEAT_ADJUSTABLE_DPI)?;
     let hi = ((dpi >> 8) & 0xFF) as u8;
     let lo = (dpi & 0xFF) as u8;
     // Function 3 = setSensorDpi(sensorIdx=0, dpiHi, dpiLo)
     hidpp_request(&dev, dev_idx, feat_idx, 0x03, &[0x00, hi, lo])?;
-    Ok(format!("Applied {} DPI over HID++ 2.0", dpi))
+    Ok(format!("Applied {} DPI live to hardware", dpi))
 }
 
 /// Apply live polling rate to a connected Logitech HID++ 2.0 mouse (feature 0x8060 REPORT_RATE).
@@ -372,19 +441,17 @@ pub fn apply_hidpp_polling_rate(pid: u16, rate_hz: u16) -> Result<String, String
     };
     let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
     let dev = open_hidpp_interface(&api, pid)?;
-    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
-    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_REPORT_RATE)?;
+    let (dev_idx, feat_idx) = resolve_feature_with_idx(&dev, FEAT_REPORT_RATE)?;
     // Function 2 = setReportRate(interval_ms)
     hidpp_request(&dev, dev_idx, feat_idx, 0x02, &[interval_ms])?;
-    Ok(format!("Applied {} Hz polling rate over HID++ 2.0", rate_hz))
+    Ok(format!("Applied {} Hz polling rate live to hardware", rate_hz))
 }
 
 /// Toggle Onboard Memory Mode (feature 0x8100 ONBOARD_PROFILES).
 pub fn apply_hidpp_onboard_mode(pid: u16, enabled: bool, slot: u8) -> Result<String, String> {
     let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
     let dev = open_hidpp_interface(&api, pid)?;
-    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
-    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_ONBOARD_PROFILES)?;
+    let (dev_idx, feat_idx) = resolve_feature_with_idx(&dev, FEAT_ONBOARD_PROFILES)?;
     // Function 1 = setMode(1 = onboard, 2 = host)
     let mode_byte = if enabled { 0x01 } else { 0x02 };
     hidpp_request(&dev, dev_idx, feat_idx, 0x01, &[mode_byte])?;
@@ -405,17 +472,16 @@ pub fn apply_hidpp_rgb(pid: u16, enabled: bool, hex_color: &str) -> Result<Strin
     let (r, g, b) = parse_hex_rgb(hex_color)?;
     let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
     let dev = open_hidpp_interface(&api, pid)?;
-    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
-    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_RGB_EFFECTS)?;
+    let (dev_idx, feat_idx) = resolve_feature_with_idx(&dev, FEAT_RGB_EFFECTS)?;
     let effect_type: u8 = if enabled { 0x01 } else { 0x00 }; // 0x01 = fixed, 0x00 = off
     for zone in [0x00u8, 0x01u8] {
         // Function 1 = setClusterEffect(zone, effect, r, g, b, ...)
         let _ = hidpp_request(&dev, dev_idx, feat_idx, 0x01, &[zone, effect_type, r, g, b]);
     }
     Ok(if enabled {
-        format!("Applied RGB {} over HID++ 2.0", hex_color)
+        format!("Applied RGB {} live to hardware", hex_color)
     } else {
-        "Disabled RGB LEDs over HID++ 2.0".into()
+        "Disabled RGB LEDs live on hardware".into()
     })
 }
 
@@ -423,13 +489,20 @@ pub fn apply_hidpp_rgb(pid: u16, enabled: bool, hex_color: &str) -> Result<Strin
 pub fn apply_hidpp_button_remap(pid: u16, cid: u16, action: &str) -> Result<String, String> {
     let api = HidApi::new().map_err(|e| format!("hidapi init error: {}", e))?;
     let dev = open_hidpp_interface(&api, pid)?;
-    let dev_idx = HIDPP_DEVICE_INDEX_WIRED;
-    let feat_idx = resolve_feature_index(&dev, dev_idx, FEAT_REPROG_CONTROLS_V4)?;
+    // Switch to host mode so REPROG_CONTROLS_V4 diversion takes effect immediately
+    if let Ok((dev_idx, ob_idx)) = resolve_feature_with_idx(&dev, FEAT_ONBOARD_PROFILES) {
+        if let Ok(mode_resp) = hidpp_request(&dev, dev_idx, ob_idx, 0x02, &[]) {
+            if mode_resp[4] == 0x01 {
+                let _ = hidpp_request(&dev, dev_idx, ob_idx, 0x01, &[0x02]);
+            }
+        }
+    }
+    let (dev_idx, feat_idx) = resolve_feature_with_idx(&dev, FEAT_REPROG_CONTROLS_V4)?;
     let cid_hi = ((cid >> 8) & 0xFF) as u8;
     let cid_lo = (cid & 0xFF) as u8;
 
     // Function 3 = setCidReporting(cidHi, cidLo, flags, remapHi, remapLo)
-    // Setting divert=1 without forwarding effectively disables the hardware button action (e.g. DPI Up/Down)
+    // Setting divert=1 (bit 0) + dvalid=1 (bit 1) = 0x03 diverts the button so it does nothing in hardware
     let flags: u8 = if action == "disabled" { 0x03 } else { 0x02 };
     let (remap_hi, remap_lo) = match action {
         "left_click" => (0x00, 0x50),
@@ -446,7 +519,32 @@ pub fn apply_hidpp_button_remap(pid: u16, cid: u16, action: &str) -> Result<Stri
         0x03,
         &[cid_hi, cid_lo, flags, remap_hi, remap_lo],
     )?;
-    Ok(format!("Updated button 0x{:04X} -> {}", cid, action))
+    Ok(format!("Updated button 0x{:04X} -> {} live on hardware", cid, action))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn probe_live_g502_hero() {
+        let api = HidApi::new().expect("hidapi");
+        for info in api.device_list() {
+            if info.vendor_id() == LOGITECH_VID && info.product_id() == 0xC08B {
+                println!(
+                    "G502 iface={} usage_page=0x{:04X} usage=0x{:04X} path={:?}",
+                    info.interface_number(),
+                    info.usage_page(),
+                    info.usage(),
+                    info.path()
+                );
+            }
+        }
+        let dpi = read_hidpp_dpi(0xC08B);
+        println!("LIVE G502 DPI READ: {:?}", dpi);
+        assert!(dpi.is_ok(), "Expected live G502 HERO DPI read to succeed: {:?}", dpi);
+    }
 }
 
 pub fn parse_hex_rgb(hex: &str) -> Result<(u8, u8, u8), String> {

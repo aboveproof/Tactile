@@ -85,9 +85,9 @@ export const TrayPopup: React.FC = () => {
           </p>
           </div>
 
-          {primary && (
+          {primary && resolveDeviceImage(primary.product_id, "top", primary.vendor_id, primary.kind) && (
             <img
-              src={resolveDeviceImage(primary.product_id, "top")}
+              src={resolveDeviceImage(primary.product_id, "top", primary.vendor_id, primary.kind) ?? ""}
               alt={primary.name}
               draggable={false}
               className="h-11 w-auto object-contain opacity-90"
