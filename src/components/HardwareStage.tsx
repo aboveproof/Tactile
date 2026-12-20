@@ -41,32 +41,85 @@ export function resolveDeviceImage(
   productId: number,
   angle: "top" | "side" = "top",
   vendorId = 0x046d,
-  kind = "mouse"
+  kind = "mouse",
+  deviceName = ""
 ): string {
-  // Corsair headsets
-  if (vendorId === 0x1b1c && (productId === 0x0a50 || productId === 0x0a51 || kind === "headset")) {
+  const n = deviceName.toLowerCase();
+
+  // Exact Corsair headset & Logitech PID matches
+  if (vendorId === 0x1b1c && (productId === 0x0a50 || productId === 0x0a51 || n.includes("void"))) {
     return "/devices/corsair_void_elite.png";
   }
 
-  // Logitech specific models
   if (vendorId === 0x046d) {
-    if (productId === 0xc08b || productId === 0xc07d || productId === 0xc332) {
+    if (productId === 0xc08b || productId === 0xc07d || productId === 0xc332 || n.includes("g502 hero")) {
       return angle === "side" ? "/devices/g502_hero_side.png" : "/devices/g502_hero_top.png";
     }
-    if (productId === 0xc099 || productId === 0xc545) return "/devices/g502_wireless.png";
+    if (productId === 0xc099 || productId === 0xc545 || n.includes("g502")) return "/devices/g502_wireless.png";
     if (productId === 0xc094 || productId === 0xc547 || productId === 0xc54d || productId === 0xc539) {
       return "/devices/pro_x_wireless_mouse.png";
     }
-    if (productId === 0xc53f) return "/devices/g305_black.png";
-    if (productId === 0xc092 || productId === 0xc084) return "/devices/g203_black.png";
-    if (productId === 0xc083 || productId === 0xc08f) return "/devices/g403_wired.png";
-    if (productId === 0xc33f) return "/devices/g815.png";
+    if (productId === 0xc53f || n.includes("g305")) return "/devices/g305_black.png";
+    if (productId === 0xc092 || productId === 0xc084 || n.includes("g203")) return "/devices/g203_black.png";
+    if (productId === 0xc083 || productId === 0xc08f || n.includes("g403")) return "/devices/g403_wired.png";
+    if (n.includes("g703")) return "/devices/g703.png";
+    if (n.includes("g604")) return "/devices/g604.png";
+    if (n.includes("g600")) return "/devices/g600.png";
+    if (productId === 0xc33f || n.includes("g815")) return "/devices/g815.png";
+    if (n.includes("g915") && n.includes("tkl")) return "/devices/g915_tkl.png";
+    if (n.includes("g915")) return "/devices/g915.png";
+    if (productId === 0xc339 || n.includes("pro keyboard")) return "/devices/pro_keyboard.png";
+    if (n.includes("g733")) return "/devices/g733.png";
     if (productId === 0x0aaa || productId === 0x0aba) return "/devices/pro_headset.png";
   }
 
-  // Real studio fallbacks by device category
-  if (kind === "headset") return "/devices/pro_headset.png";
-  if (kind === "keyboard") return "/devices/g915.png";
+  // Shape-accurate real studio photography across Razer, SteelSeries, Corsair, Glorious, Pulsar, Wooting, Keychron, HyperX, etc.
+  if (kind === "headset") {
+    if (n.includes("void") || n.includes("hs80") || n.includes("virtuoso") || vendorId === 0x1b1c) {
+      return "/devices/corsair_void_elite.png";
+    }
+    if (n.includes("g733") || n.includes("arctis") || n.includes("barracuda")) {
+      return "/devices/g733.png";
+    }
+    return "/devices/pro_headset.png";
+  }
+
+  if (kind === "keyboard") {
+    if (
+      n.includes("tkl") ||
+      n.includes("60") ||
+      n.includes("65") ||
+      n.includes("75") ||
+      n.includes("mini") ||
+      n.includes("wooting") ||
+      n.includes("pro") ||
+      vendorId === 0x31e3
+    ) {
+      return "/devices/pro_keyboard.png";
+    }
+    if (n.includes("low") || n.includes("slim") || n.includes("air")) {
+      return "/devices/g915_tkl.png";
+    }
+    return "/devices/g915.png";
+  }
+
+  // Mice by ergonomic / MMO / ultralight silhouette
+  if (n.includes("naga") || n.includes("scimitar") || n.includes("mmo")) {
+    return "/devices/g600.png";
+  }
+  if (
+    n.includes("basilisk") ||
+    n.includes("dark core") ||
+    n.includes("g502") ||
+    n.includes("nightsword") ||
+    n.includes("ironclaw") ||
+    n.includes("kone")
+  ) {
+    return "/devices/g502_wireless.png";
+  }
+  if (n.includes("deathadder") || n.includes("ec1") || n.includes("ec2") || n.includes("ec3") || n.includes("dav3") || n.includes("model d") || n.includes("xlite")) {
+    return "/devices/g703.png";
+  }
   return "/devices/pro_x_wireless_mouse.png";
 }
 
@@ -81,7 +134,7 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
   compact = false,
 }) => {
   const [angle, setAngle] = useState<"top" | "side">("top");
-  const imgSrc = resolveDeviceImage(productId, compact ? "top" : angle, vendorId, kind);
+  const imgSrc = resolveDeviceImage(productId, compact ? "top" : angle, vendorId, kind, deviceName);
   const isG502 = vendorId === 0x046d && (productId === 0xc08b || productId === 0xc07d || productId === 0xc332);
   const hotspots = angle === "top" ? TOP_HOTSPOTS : SIDE_HOTSPOTS;
 

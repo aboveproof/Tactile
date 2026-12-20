@@ -2,12 +2,18 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   publish-tauri:
@@ -28,7 +34,7 @@ jobs:
 
       - uses: pnpm/action-setup@v4
         with:
-          version: 10
+          version: 12
 
       - uses: actions/setup-node@v4
         with:
@@ -54,10 +60,10 @@ jobs:
           releaseName: "Tactile v__VERSION__"
           releaseBody: |
             ## Tactile v__VERSION__
-            Cross-platform open-source peripheral & audio hub for Linux, Windows, and macOS.
+            Open-source, cross-platform peripheral & audio control hub for Linux, Windows, and macOS.
 
             ### Downloads
-            - **Windows:** `.exe` (NSIS installer) or `.msi`
+            - **Windows:** `.exe` (NSIS Setup) or `.msi`
             - **Linux:** `.AppImage` or `.deb` (see `docs/LINUX_SETUP.md` for non-root USB udev rules)
             - **macOS:** `.dmg`
           releaseDraft: false

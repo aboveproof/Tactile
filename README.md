@@ -23,15 +23,34 @@
 </p>
 
 <p>
+  <a href="https://github.com/aboveproof/Tactile/releases/latest">
+    <img src="https://img.shields.io/badge/Download-Windows%20.exe%20%7C%20Linux%20.AppImage%20%7C%20macOS%20.dmg-E61919?style=for-the-badge" alt="Download Tactile" />
+  </a>
+</p>
+
+<p>
+  <a href="https://github.com/aboveproof/Tactile/releases/latest">Latest Releases</a> &nbsp;&middot;&nbsp;
   <a href="#features">Features</a> &nbsp;&middot;&nbsp;
   <a href="#why-tactile">Comparison</a> &nbsp;&middot;&nbsp;
-  <a href="#installation">Installation</a> &nbsp;&middot;&nbsp;
+  <a href="#installation">Build from Source</a> &nbsp;&middot;&nbsp;
   <a href="docs/LINUX_SETUP.md">Linux Setup</a> &nbsp;&middot;&nbsp;
   <a href="docs/ARCHITECTURE.md">Architecture</a> &nbsp;&middot;&nbsp;
   <a href="docs/SUPPORTED_DEVICES.md">Supported Gear</a>
 </p>
 
 </div>
+
+---
+
+## Download
+
+Prebuilt installers are compiled automatically by GitHub Actions on every release and hosted on the **[Releases page](https://github.com/aboveproof/Tactile/releases/latest)**:
+
+| Platform | Installer / Binary | Notes |
+| :--- | :--- | :--- |
+| **Windows (x64)** | `Tactile_*_x64-setup.exe` / `.msi` | Close Logitech G HUB if you want exclusive HID++ write control |
+| **Linux (x64)** | `Tactile_*_amd64.AppImage` / `.deb` | Install [`linux/99-tactile.rules`](linux/99-tactile.rules) once for non-root USB access |
+| **macOS (Apple Silicon / Intel)** | `Tactile_*.dmg` | Drag `Tactile.app` to Applications |
 
 ---
 

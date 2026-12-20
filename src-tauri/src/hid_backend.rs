@@ -14,6 +14,14 @@ const KNOWN_VENDORS: &[(u16, &str)] = &[
     (0x31E3, "Wooting"),
     (0x3434, "Keychron"),
     (0x0951, "HyperX"),
+    (0x03F0, "HyperX"),
+    (0x0B05, "ASUS ROG"),
+    (0x1E7D, "Roccat"),
+    (0x361D, "Finalmouse"),
+    (0x3367, "Endgame Gear"),
+    (0x3554, "Lamzu"),
+    (0x3057, "Zowie"),
+    (0x2516, "Cooler Master"),
 ];
 
 // HID++ 2.0 report IDs
@@ -174,9 +182,29 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 None => {
                     let prod = prod_raw;
                     let lower = prod.to_lowercase();
-                    let guessed_kind = if lower.contains("keyboard") || lower.contains("wooting") || lower.contains("keychron") {
+                    let guessed_kind = if lower.contains("keyboard")
+                        || lower.contains("wooting")
+                        || lower.contains("keychron")
+                        || lower.contains("huntsman")
+                        || lower.contains("blackwidow")
+                        || lower.contains("apex ")
+                        || lower.contains("k70")
+                        || lower.contains("k100")
+                        || lower.contains("alloy")
+                    {
                         "keyboard"
-                    } else if lower.contains("headset") || lower.contains("void") || lower.contains("audio") || lower.contains("arctis") || lower.contains("virtuoso") {
+                    } else if lower.contains("headset")
+                        || lower.contains("void")
+                        || lower.contains("audio")
+                        || lower.contains("arctis")
+                        || lower.contains("virtuoso")
+                        || lower.contains("cloud ")
+                        || lower.contains("blackshark")
+                        || lower.contains("kraken")
+                        || lower.contains("barracuda")
+                        || lower.contains("hs80")
+                        || lower.contains("hs70")
+                    {
                         "headset"
                     } else {
                         "mouse"
