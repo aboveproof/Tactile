@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   applyDpiConfig,
+  checkUpdates,
   deleteProfile,
   exportStoreJson,
   getAppSettings,
@@ -11,6 +12,7 @@ import {
   getTraySettings,
   importStoreJson,
   listDevices,
+  openReleaseUrl,
   saveProfile,
   selectAudioPreset,
   selectProfile,
@@ -49,6 +51,7 @@ import type {
   ProfileRecord,
   SystemBackends,
   TraySettings,
+  UpdateInfo,
 } from "./types";
 
 type NavTab = "devices" | "profiles" | "tools" | "audio" | "rgb" | "system";
@@ -96,7 +99,10 @@ export default function App() {
     low_battery_threshold: 15,
     openrgb_host: "127.0.0.1",
     openrgb_port: 6742,
+    auto_check_updates: true,
   });
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [statusLine, setStatusLine] = useState<string>("READY");
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileApp, setNewProfileApp] = useState("");
@@ -158,6 +164,48 @@ export default function App() {
     notify("Exported tactile-config.json");
   };
 
+  const handleCheckUpdates = async (silent = false) => {
+    setCheckingUpdate(true);
+    try {
+      const info = await checkUpdates();
+      setUpdateInfo(info);
+      if (!silent) {
+        if (info.error) notify(info.error);
+        else if (info.update_available) notify(`Update v${info.latest_version} available`);
+        else notify(`Up to date (v${info.current_version})`);
+      }
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleCopyDiagnostics = async () => {
+    const devLines = devices
+      .map(
+        (d) =>
+          `- ${d.name} (${d.vendor_id.toString(16).padStart(4, "0")}:${d.product_id
+            .toString(16)
+            .padStart(4, "0")}, ${d.kind}, ${d.backend})`
+      )
+      .join("\n");
+    const block = [
+      "### Tactile Diagnostics",
+      `- Version: v${updateInfo?.current_version ?? "0.1.0"}`,
+      `- OS: ${backends?.os ?? "unknown"}`,
+      `- libratbag: ${backends?.ratbag.available ? "online" : "unavailable"}`,
+      `- PipeWire: ${backends?.audio.pipewire_available ? "online" : "unavailable"}`,
+      `- OpenRGB: ${backends?.openrgb.connected ? backends.openrgb.endpoint : "offline"}`,
+      "- Devices:",
+      devLines || "  - none",
+    ].join("\n");
+    try {
+      await navigator.clipboard.writeText(block);
+      notify("Copied diagnostics to clipboard");
+    } catch {
+      notify("Clipboard unavailable");
+    }
+  };
+
   const handleImportConfig = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -185,7 +233,36 @@ export default function App() {
         const devs = await listDevices();
         if (devs[0]) await openDevice(devs[0]);
       }
+      const settings = await getAppSettings();
+      if (settings.auto_check_updates) {
+        void handleCheckUpdates(true);
+      }
     });
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.ctrlKey || e.metaKey) {
+        const map: Record<string, NavTab> = {
+          "1": "devices",
+          "2": "profiles",
+          "3": "tools",
+          "4": "audio",
+          "5": "rgb",
+          "6": "system",
+        };
+        if (map[e.key]) {
+          e.preventDefault();
+          setNav(map[e.key]);
+          if (map[e.key] !== "devices") setSelectedDevice(null);
+        } else if (e.key.toLowerCase() === "r") {
+          e.preventDefault();
+          void refreshAll();
+          notify("Hardware rescanned");
+        }
+      } else if (e.key === "Escape") {
+        setSelectedDevice(null);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
@@ -203,6 +280,7 @@ export default function App() {
     }
     return () => {
       cancelled = true;
+      window.removeEventListener("keydown", onGlobalKey);
       if (unlisten) unlisten();
     };
   }, []);
@@ -1212,6 +1290,13 @@ export default function App() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => void handleCopyDiagnostics()}
+                  className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5]"
+                >
+                  Copy Diagnostics
+                </button>
+                <button
+                  type="button"
                   onClick={() => void handleExportConfig()}
                   className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5]"
                 >
@@ -1221,6 +1306,74 @@ export default function App() {
                   Import JSON
                   <input type="file" accept=".json" onChange={handleImportConfig} className="hidden" />
                 </label>
+              </div>
+            </div>
+
+            {/* Version & Updater */}
+            <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
+              <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                Version &amp; Updates
+              </div>
+              <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">
+                    Tactile v{updateInfo?.current_version ?? "0.1.0"}
+                    {updateInfo?.update_available && (
+                      <span className="ml-2 font-mono text-xs text-[#E61919]">
+                        → v{updateInfo.latest_version} available
+                      </span>
+                    )}
+                  </p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    {updateInfo?.error
+                      ? updateInfo.error
+                      : updateInfo?.update_available
+                      ? `New release ready (${updateInfo.asset_name ?? "GitHub Releases"}).`
+                      : "Checks official GitHub Releases for Windows, Linux, and macOS installers."}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={checkingUpdate}
+                    onClick={() => void handleCheckUpdates(false)}
+                    className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] disabled:opacity-50"
+                  >
+                    {checkingUpdate ? "Checking..." : "Check for Updates"}
+                  </button>
+                  {updateInfo?.update_available && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void openReleaseUrl(updateInfo.download_url ?? updateInfo.release_url)
+                      }
+                      className="h-9 px-4 rounded-lg bg-[#E61919] hover:bg-[#ff2929] text-xs font-semibold text-[#F2F2F5]"
+                    >
+                      Download v{updateInfo.latest_version}
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Check for Updates Automatically</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Query GitHub Releases once on startup (no telemetry or tracking).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateAppSetting({ auto_check_updates: !appSettings.auto_check_updates })
+                  }
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
+                    appSettings.auto_check_updates
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {appSettings.auto_check_updates ? "ON" : "OFF"}
+                </button>
               </div>
             </div>
 
@@ -1434,7 +1587,20 @@ export default function App() {
           <span className="inline-block w-1.5 h-1.5 bg-[#E61919]" />
           {statusLine}
         </span>
-        <span className="tabular">Tactile v0.1.0 · MIT</span>
+        <div className="flex items-center gap-4 tabular">
+          {updateInfo?.update_available && (
+            <button
+              type="button"
+              onClick={() =>
+                void openReleaseUrl(updateInfo.download_url ?? updateInfo.release_url)
+              }
+              className="text-[#E61919] hover:underline font-semibold"
+            >
+              Update v{updateInfo.latest_version} Available
+            </button>
+          )}
+          <span>Tactile v{updateInfo?.current_version ?? "0.1.0"} · MIT</span>
+        </div>
       </footer>
     </div>
   );

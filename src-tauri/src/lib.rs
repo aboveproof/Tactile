@@ -2,6 +2,7 @@ mod hid_backend;
 mod linux_backends;
 mod openrgb;
 mod profiles;
+mod updater;
 
 use hid_backend::{
     apply_hidpp_button_remap, apply_hidpp_dpi, apply_hidpp_onboard_mode, apply_hidpp_polling_rate,
@@ -14,6 +15,7 @@ use linux_backends::{
 };
 use openrgb::{probe_openrgb, validate_openrgb_target, OpenRgbStatus};
 use profiles::{load_store, save_store, AppSettings, AppStore, ProfileRecord, TraySettings};
+use updater::{check_for_updates, open_tactile_url, UpdateInfo};
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -649,6 +651,16 @@ fn open_main_tab(tab: String, app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn check_updates() -> UpdateInfo {
+    check_for_updates()
+}
+
+#[tauri::command]
+fn open_release_url(url: String) -> Result<(), String> {
+    open_tactile_url(&url)
+}
+
+#[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
@@ -831,6 +843,8 @@ pub fn run() {
             import_store_json,
             open_main_tab,
             quit_app,
+            check_updates,
+            open_release_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tactile");

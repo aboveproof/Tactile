@@ -42,6 +42,12 @@ pub struct AppSettings {
     pub low_battery_threshold: u8,
     pub openrgb_host: String,
     pub openrgb_port: u16,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for AppSettings {
@@ -55,6 +61,7 @@ impl Default for AppSettings {
             low_battery_threshold: 15,
             openrgb_host: "127.0.0.1".into(),
             openrgb_port: 6742,
+            auto_check_updates: true,
         }
     }
 }

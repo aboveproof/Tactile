@@ -8,6 +8,7 @@ import type {
   ProfileRecord,
   SystemBackends,
   TraySettings,
+  UpdateInfo,
 } from "./types";
 
 const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -248,6 +249,7 @@ let mockAppSettings: AppSettings = {
   low_battery_threshold: 15,
   openrgb_host: "127.0.0.1",
   openrgb_port: 6742,
+  auto_check_updates: true,
 };
 
 export async function getAppSettings(): Promise<AppSettings> {
@@ -286,6 +288,28 @@ export async function openMainTab(tab: string): Promise<void> {
 
 export async function quitApp(): Promise<void> {
   if (isTauri) await invoke("quit_app");
+}
+
+export async function checkUpdates(): Promise<UpdateInfo> {
+  if (isTauri) return invoke<UpdateInfo>("check_updates");
+  return {
+    current_version: "0.1.0",
+    latest_version: "0.1.0",
+    update_available: false,
+    release_url: "https://github.com/aboveproof/Tactile/releases/latest",
+    download_url: null,
+    asset_name: null,
+    release_notes: "",
+    error: null,
+  };
+}
+
+export async function openReleaseUrl(url: string): Promise<void> {
+  if (isTauri) {
+    await invoke("open_release_url", { url });
+  } else {
+    window.open(url, "_blank", "noopener,noreferrer");
+  }
 }
 
 export async function selectAudioPreset(

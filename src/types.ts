@@ -89,6 +89,18 @@ export interface AppSettings {
   low_battery_threshold: number;
   openrgb_host: string;
   openrgb_port: number;
+  auto_check_updates: boolean;
+}
+
+export interface UpdateInfo {
+  current_version: string;
+  latest_version: string;
+  update_available: boolean;
+  release_url: string;
+  download_url: string | null;
+  asset_name: string | null;
+  release_notes: string;
+  error: string | null;
 }
 
 export interface SystemBackends {
