@@ -165,7 +165,18 @@ export default function App() {
   };
 
   useEffect(() => {
-    void refreshAll();
+    const params = new URLSearchParams(window.location.search);
+    const qTab = params.get("tab") as NavTab | null;
+    if (qTab && ["devices", "profiles", "tools", "audio", "rgb", "system"].includes(qTab)) {
+      setNav(qTab);
+    }
+    const autoOpenFirst = params.get("open") === "first";
+    void refreshAll().then(async () => {
+      if (autoOpenFirst) {
+        const devs = await listDevices();
+        if (devs[0]) await openDevice(devs[0]);
+      }
+    });
     let unlisten: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
       listen<string>("navigate-tab", (e) => {

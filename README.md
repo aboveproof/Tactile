@@ -35,6 +35,23 @@
 
 ---
 
+<div align="center">
+  <img src="docs/screenshots/devices.png" alt="Tactile Devices View" width="100%" />
+  <br /><br />
+  <table>
+    <tr>
+      <td width="50%">
+        <img src="docs/screenshots/assignments.png" alt="G502 HERO Assignments Editor" width="100%" />
+      </td>
+      <td width="50%">
+        <img src="docs/screenshots/tools.png" alt="Hardware Diagnostics: Polling Rate, Switch Tester, eDPI" width="100%" />
+      </td>
+    </tr>
+  </table>
+</div>
+
+---
+
 ## Overview
 
 **Tactile** replaces bloated vendor suites (Logitech G HUB, Razer Synapse, SteelSeries GG) with one fast, offline-first desktop application built on **Rust (`hidapi`)** and **Tauri v2**.
