@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+﻿import React, { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   applyDpiConfig,
@@ -67,6 +67,7 @@ import { HeadsetView } from "./components/HeadsetView";
 import { KeyboardView } from "./components/KeyboardView";
 import { MacrosView } from "./components/MacrosView";
 import { MonitorView } from "./components/MonitorView";
+import { MouseStudio } from "./components/MouseStudio";
 import { NumberStepper } from "./components/NumberStepper";
 import { SupportedView } from "./components/SupportedView";
 import { ToolsView } from "./components/ToolsView";
@@ -191,7 +192,25 @@ export default function App() {
   const [globalHotkeys, setGlobalHotkeys] = useState<GlobalHotkeyBinding[]>([]);
   const [sniperDpi, setSniperDpi] = useState<number>(400);
   const [sniperActive, setSniperActive] = useState<boolean>(false);
+  const [theme, setTheme] = useState<"obsidian-red" | "studio-blue">(() => {
+    try {
+      return localStorage.getItem("tactile-theme") === "studio-blue"
+        ? "studio-blue"
+        : "obsidian-red";
+    } catch {
+      return "obsidian-red";
+    }
+  });
   const [curvePreset, setCurvePreset] = useState<"linear" | "micro" | "flick">("linear");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      localStorage.setItem("tactile-theme", theme);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [theme]);
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const openReqRef = useRef(0);
@@ -306,7 +325,7 @@ export default function App() {
       notify(
         accel
           ? `OS pointer acceleration enabled (speed ${updated.pointer_speed}/20)`
-          : `OS pointer acceleration disabled · raw 1:1 (speed ${updated.pointer_speed}/20)`
+          : `OS pointer acceleration disabled Â· raw 1:1 (speed ${updated.pointer_speed}/20)`
       );
     } catch (err) {
       notify(String(err));
@@ -1060,7 +1079,7 @@ export default function App() {
                 >
                   {label}
                   {active && (
-                    <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#E61919]" />
+                    <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-[var(--accent)]" />
                   )}
                 </button>
               );
@@ -1263,7 +1282,7 @@ export default function App() {
                         </h2>
                         <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#8C8C96] mt-1 tabular">
                           {dev.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
-                          {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} ·{" "}
+                          {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} Â·{" "}
                           {dev.connected ? "USB Live" : "Offline"}
                         </p>
                       </div>
@@ -1305,20 +1324,20 @@ export default function App() {
                             <span className="text-[#F2F2F5] font-semibold">
                               {dev.battery_percent != null ? `${dev.battery_percent}%` : dev.kind === "microphone" ? "MIC" : "AUDIO"}
                             </span>{" "}
-                            · {dev.wireless ? "WIRELESS" : "USB"}
+                            Â· {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : dev.kind === "camera" ? (
                           <span>
-                            <span className="text-[#F2F2F5] font-semibold">CAMERA</span> · UVC LIVE
+                            <span className="text-[#F2F2F5] font-semibold">CAMERA</span> Â· UVC LIVE
                           </span>
                         ) : dev.kind === "gamepad" ? (
                           <span>
-                            <span className="text-[#F2F2F5] font-semibold">GAMEPAD</span> ·{" "}
+                            <span className="text-[#F2F2F5] font-semibold">GAMEPAD</span> Â·{" "}
                             {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : dev.kind === "keyboard" ? (
                           <span>
-                            <span className="text-[#F2F2F5] font-semibold">KEYBOARD</span> ·{" "}
+                            <span className="text-[#F2F2F5] font-semibold">KEYBOARD</span> Â·{" "}
                             {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : (
@@ -1410,664 +1429,62 @@ export default function App() {
           />
         )}
 
-        {/* DEVICE EDITOR (MICE) */}
+        {/* DEVICE EDITOR (MICE — 1:1 G HUB STUDIO) */}
         {nav === "devices" &&
           selectedDevice &&
           selectedDevice.kind === "mouse" &&
           config &&
           config.device_id === selectedDevice.id && (
-          <div className="max-w-6xl w-full mx-auto p-8">
-            {/* Device Header Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222226] pb-4 mb-6">
-              <div className="flex items-center gap-4">
-                <button
-                  type="button"
-                  onClick={() => setSelectedDevice(null)}
-                  className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] font-mono text-[11px] uppercase tracking-[0.08em] inline-flex items-center gap-2 active:scale-95 transition-transform"
-                >
-                  <IconArrowLeft className="w-3.5 h-3.5" />
-                  Index
-                </button>
-                <div>
-                  <h1 className="text-xl font-semibold tracking-[-0.02em] uppercase">
-                    {selectedDevice.name}
-                  </h1>
-                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] tabular">
-                    USB {selectedDevice.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
-                    {selectedDevice.product_id.toString(16).toUpperCase().padStart(4, "0")} /{" "}
-                    {config.onboard_mode ? `ONBOARD SLOT 0${config.onboard_slot}` : "HOST MODE"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {undoStack.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => void handleUndoConfig()}
-                    title="Undo last hardware change (Ctrl+Z)"
-                    className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#F2F2F5] hover:border-[#F2F2F5] font-mono text-[11px] inline-flex items-center gap-1.5"
-                  >
-                    <IconUndo className="w-3.5 h-3.5" />
-                    Undo
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void handleFactoryResetDevice()}
-                  title="Reset DPI, polling rate, and buttons to defaults"
-                  className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#9A9AA6] hover:text-[#E61919] hover:border-[#E61919] font-mono text-[11px] inline-flex items-center gap-1.5"
-                >
-                  <IconReset className="w-3.5 h-3.5" />
-                  Reset
-                </button>
-                <button
-                  type="button"
-                  onClick={handleLock800Dpi}
-                  className="h-9 px-4 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] hover:bg-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98] transition-transform"
-                >
-                  <IconLock className="w-3.5 h-3.5" />
-                  Lock 800 DPI
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDisableDpiButtons}
-                  className="h-9 px-4 rounded-lg border border-[#E61919] bg-[#1A0D0E] text-[#F2F2F5] hover:bg-[#E61919] text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98] transition-colors"
-                >
-                  <IconBan className="w-3.5 h-3.5" />
-                  Disable DPI Buttons
-                </button>
-              </div>
-            </div>
-
-            {/* Sub-Navigation */}
-            <div className="flex border-b border-[#222226] mb-6">
-              {(
-                [
-                  ["assignments", "01 / ASSIGNMENTS"],
-                  ["sensitivity", "02 / DPI & ONBOARD"],
-                  ["lighting", "03 / LIGHTING"],
-                ] as [DeviceSubTab, string][]
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setDeviceSubTab(key)}
-                  className={`px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.1em] border-b-2 transition-colors ${
-                    deviceSubTab === key
-                      ? "border-[#E61919] text-[#ECECEF] font-semibold"
-                      : "border-transparent text-[#6E6E78] hover:text-[#ECECEF]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {/* 01 / ASSIGNMENTS */}
-            {deviceSubTab === "assignments" && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-px bg-[#222226] border border-[#222226] rounded-xl overflow-hidden">
-                <div className="lg:col-span-5 bg-[#111113] p-6">
-                  <HardwareStage
-                    deviceName={selectedDevice.name}
-                    productId={selectedDevice.product_id}
-                    vendorId={selectedDevice.vendor_id}
-                    kind={selectedDevice.kind}
-                    customImage={selectedDevice.custom_image}
-                    buttons={config.buttons}
-                    selectedButtonId={selectedButtonId}
-                    onSelectButton={setSelectedButtonId}
-                  />
-                </div>
-
-                <div className="lg:col-span-7 bg-[#111113] flex flex-col divide-y divide-[#222226]">
-                  {selectedButton && (
-                    <div className="p-6">
-                      <div className="flex items-baseline justify-between mb-4">
-                        <div>
-                          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                            CONTROL BINDING
-                          </p>
-                          <h3 className="text-base font-semibold uppercase tracking-[-0.01em] mt-0.5">
-                            {selectedButton.label}
-                          </h3>
-                        </div>
-                        <span className="font-mono text-[11px] text-[#6E6E78] tabular">
-                          CID 0x{selectedButton.cid.toString(16).toUpperCase().padStart(4, "0")}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-px bg-[#222226] border border-[#222226]">
-                        {[
-                          ...ACTION_OPTIONS,
-                          ...macros.map((m) => ({
-                            value: `macro:${m.id}`,
-                            label: `MACRO: ${m.name}`,
-                          })),
-                        ].map((opt) => {
-                          const active = selectedButton.action === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => handleButtonAction(selectedButton.id, opt.value)}
-                              className={`px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.06em] text-left transition-colors active:opacity-80 ${
-                                active
-                                  ? opt.value === "disabled"
-                                    ? "bg-[#E61919] text-[#ECECEF] font-semibold"
-                                    : "bg-[#ECECEF] text-[#0B0B0C] font-semibold"
-                                  : "bg-[#111113] text-[#A1A1AA] hover:bg-[#19191D] hover:text-[#ECECEF]"
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="p-6 flex-1">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78] mb-3">
-                      ALL HARDWARE CONTROLS ({config.buttons.length})
-                    </p>
-                    <div className="divide-y divide-[#1C1C20] border-t border-b border-[#1C1C20]">
-                      {config.buttons.map((b) => {
-                        const isSel = b.id === selectedButtonId;
-                        const isOff = b.action === "disabled";
-                        return (
-                          <button
-                            key={b.id}
-                            type="button"
-                            onClick={() => setSelectedButtonId(b.id)}
-                            className={`w-full py-2 px-3 flex items-center justify-between text-xs transition-colors ${
-                              isSel ? "bg-[#1A1A1F]" : "hover:bg-[#151519]"
-                            }`}
-                          >
-                            <span className="flex items-center gap-3">
-                              <span
-                                className={`inline-block w-1.5 h-1.5 ${
-                                  isSel ? "bg-[#ECECEF]" : isOff ? "bg-[#E61919]" : "bg-[#3A3A44]"
-                                }`}
-                              />
-                              <span className="font-medium text-[#ECECEF]">{b.label}</span>
-                            </span>
-                            <span
-                              className={`font-mono text-[11px] uppercase tracking-[0.06em] ${
-                                isOff ? "text-[#E61919] font-semibold" : "text-[#86868F]"
-                              }`}
-                            >
-                              {b.action}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* 02 / DPI & ONBOARD */}
-            {deviceSubTab === "sensitivity" && (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-px bg-[#222226] border border-[#222226] rounded-xl overflow-hidden">
-                <div className="bg-[#111113] p-6 space-y-5">
-                  <div className="flex items-center justify-between border-b border-[#222226] pb-3">
-                    <div>
-                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                        SENSOR RESOLUTION
-                      </p>
-                      <h3 className="text-base font-semibold uppercase mt-0.5">DPI STAGES</h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleAddStage}
-                      disabled={config.dpi_stages.length >= 5}
-                      className="h-7 px-3 border border-[#222226] bg-[#0B0B0C] hover:border-[#ECECEF] font-mono text-[10px] uppercase tracking-[0.08em] disabled:opacity-30"
-                    >
-                      + ADD STAGE
-                    </button>
-                  </div>
-
-                  <div className="space-y-4">
-                    {config.dpi_stages.map((dpi, idx) => (
-                      <div key={idx} className="p-4 bg-[#0B0B0C] border border-[#222226] space-y-3">
-                        <div className="flex items-baseline justify-between">
-                          <span className="font-mono text-sm font-semibold tabular">
-                            {dpi} <span className="text-[10px] text-[#6E6E78]">DPI</span>
-                          </span>
-                          <div className="flex items-center gap-3 font-mono text-[10px] uppercase tracking-[0.08em]">
-                            {config.active_stage === idx ? (
-                              <span className="text-[#E61919] font-semibold">ACTIVE</span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => void handleDpiCommit(idx, dpi)}
-                                className="text-[#8C8C96] hover:text-[#F2F2F5]"
-                              >
-                                SELECT
-                              </button>
-                            )}
-                            {config.dpi_stages.length > 1 && (
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveStage(idx)}
-                                className="text-[#6E6E78] hover:text-[#E61919]"
-                              >
-                                REMOVE
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <input
-                          type="range"
-                          min={200}
-                          max={6400}
-                          step={appSettings.dpi_step || 50}
-                          value={dpi}
-                          onChange={(e) => handleDpiPreview(idx, Number(e.target.value))}
-                          onPointerUp={(e) =>
-                            void handleDpiCommit(idx, Number((e.target as HTMLInputElement).value))
-                          }
-                          onKeyUp={(e) =>
-                            void handleDpiCommit(idx, Number((e.target as HTMLInputElement).value))
-                          }
-                          className="hw-slider"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="bg-[#111113] flex flex-col divide-y divide-[#222226]">
-                  <div className="p-6">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                      USB REPORT RATE
-                    </p>
-                    <h3 className="text-base font-semibold uppercase mt-0.5 mb-4">POLLING</h3>
-                    <div className="grid grid-cols-4 sm:grid-cols-7 gap-px bg-[#222226] border border-[#222226] rounded-lg overflow-hidden">
-                      {PRO_POLLING_RATES.map((rate) => (
-                        <button
-                          key={rate}
-                          type="button"
-                          onClick={() => handlePollingRate(rate)}
-                          className={`py-2.5 font-mono text-[11px] tabular transition-colors ${
-                            config.polling_rate === rate
-                              ? "bg-[#ECECEF] text-[#0B0B0C] font-semibold"
-                              : "bg-[#111113] text-[#86868F] hover:text-[#ECECEF]"
-                          }`}
-                        >
-                          {rate >= 1000 ? `${rate / 1000}K` : rate}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Pro Sensor Tuning (OpenMouse / PAW3395 / PAW3950) */}
-                  <div className="p-6 space-y-4">
-                    <div>
-                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                        OPTICAL SENSOR REGISTERS
-                      </p>
-                      <h3 className="text-base font-semibold uppercase mt-0.5">
-                        LOD, DEBOUNCE &amp; TRACKING
-                      </h3>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96] block">
-                          Lift-Off Distance (LOD)
-                        </span>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {[1, 2].map((mm) => (
-                            <button
-                              key={mm}
-                              type="button"
-                              onClick={() => void handleSensorTuning({ lod_mm: mm })}
-                              className={`h-8 rounded-lg font-mono text-[11px] border transition-colors ${
-                                (config.lod_mm ?? 1) === mm
-                                  ? "bg-[#F2F2F5] border-[#F2F2F5] text-[#0B0B0C] font-semibold"
-                                  : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6] hover:text-[#F2F2F5]"
-                              }`}
-                            >
-                              {mm} mm {mm === 1 ? "(Low)" : "(High)"}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96] tabular">
-                          <span>Click Debounce</span>
-                          <span className="text-[#F2F2F5] font-semibold">
-                            {config.debounce_ms ?? 4} ms
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={16}
-                          step={1}
-                          value={config.debounce_ms ?? 4}
-                          onChange={(e) =>
-                            setConfig({ ...config, debounce_ms: Number(e.target.value) })
-                          }
-                          onPointerUp={(e) =>
-                            void handleSensorTuning({
-                              debounce_ms: Number((e.target as HTMLInputElement).value),
-                            })
-                          }
-                          className="hw-slider"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          ["motion_sync", "Motion Sync", config.motion_sync ?? false],
-                          ["angle_snapping", "Angle Snap", config.angle_snapping ?? false],
-                          ["ripple_control", "Ripple Ctrl", config.ripple_control ?? false],
-                        ] as const
-                      ).map(([field, label, enabled]) => (
-                        <button
-                          key={field}
-                          type="button"
-                          onClick={() => void handleSensorTuning({ [field]: !enabled })}
-                          className={`h-8 px-2.5 rounded-lg font-mono text-[10px] uppercase tracking-[0.06em] border transition-colors ${
-                            enabled
-                              ? "bg-[#1A0D0E] border-[#E61919] text-[#F2F2F5] font-semibold"
-                              : "bg-[#0B0B0C] border-[#26262C] text-[#8C8C96] hover:text-[#F2F2F5]"
-                          }`}
-                        >
-                          {label}: {enabled ? "ON" : "OFF"}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="p-6 flex-1">
-                    <div className="flex items-start justify-between mb-4">
-                      <div>
-                        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                          NON-VOLATILE FLASH
-                        </p>
-                        <h3 className="text-base font-semibold uppercase mt-0.5">
-                          ONBOARD MEMORY
-                        </h3>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleOnboardToggle(
-                            config.device_id,
-                            !config.onboard_mode,
-                            config.onboard_slot
-                          )
-                        }
-                        className={`h-8 px-4 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] border transition-colors ${
-                          config.onboard_mode
-                            ? "bg-[#E61919] border-[#E61919] text-[#ECECEF]"
-                            : "bg-[#0B0B0C] border-[#222226] text-[#86868F] hover:text-[#ECECEF]"
-                        }`}
-                      >
-                        {config.onboard_mode ? "ENABLED" : "DISABLED"}
-                      </button>
-                    </div>
-                    <p className="text-xs text-[#86868F] mb-5 leading-relaxed">
-                      Saves DPI, polling rate, and button bindings directly onto the mouse hardware flash so settings persist across Linux, Windows, and macOS without a background daemon.
-                    </p>
-                    <div className="grid grid-cols-5 gap-px bg-[#222226] border border-[#222226]">
-                      {[1, 2, 3, 4, 5].map((slot) => (
-                        <button
-                          key={slot}
-                          type="button"
-                          onClick={() => handleOnboardToggle(config.device_id, true, slot)}
-                          className={`py-2.5 font-mono text-[11px] tabular transition-colors ${
-                            config.onboard_slot === slot && config.onboard_mode
-                              ? "bg-[#ECECEF] text-[#0B0B0C] font-semibold"
-                              : "bg-[#111113] text-[#86868F] hover:text-[#ECECEF]"
-                          }`}
-                        >
-                          0{slot}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Sniper DPI Shift & Sensitivity Curve */}
-                  <div className="p-6 space-y-4">
-                    <div className="flex items-start justify-between gap-4">
-                      <div>
-                        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                          PRECISION SHIFT &amp; RESPONSE CURVE
-                        </p>
-                        <h3 className="text-base font-semibold uppercase mt-0.5">
-                          SNIPER DPI &amp; CURVE
-                        </h3>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const next = !sniperActive;
-                          setSniperActive(next);
-                          const targetDpi = next
-                            ? sniperDpi
-                            : config.dpi_stages[config.active_stage] ?? 800;
-                          const res = await applyDpiConfig(
-                            config.device_id,
-                            next ? [targetDpi] : config.dpi_stages,
-                            next ? 0 : config.active_stage
-                          );
-                          notify(
-                            next
-                              ? `Sniper Shift active (${sniperDpi} DPI)`
-                              : res.message
-                          );
-                        }}
-                        className={`h-8 px-3.5 rounded-lg font-mono text-[11px] font-semibold uppercase border transition-colors ${
-                          sniperActive
-                            ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
-                            : "bg-[#0B0B0C] border-[#26262C] text-[#F2F2F5] hover:border-[#F2F2F5]"
-                        }`}
-                      >
-                        {sniperActive ? `SNIPER ON (${sniperDpi})` : `TEST ${sniperDpi} DPI`}
-                      </button>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between font-mono text-[11px] text-[#9A9AA6] tabular">
-                        <span>SNIPER SHIFT TARGET</span>
-                        <span className="text-[#F2F2F5] font-semibold">{sniperDpi} DPI</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={200}
-                        max={1600}
-                        step={50}
-                        value={sniperDpi}
-                        onChange={(e) => setSniperDpi(Number(e.target.value))}
-                        className="hw-slider"
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-1.5">
-                      {(
-                        [
-                          ["linear", "Raw 1:1 Linear"],
-                          ["micro", "Micro-Aim"],
-                          ["flick", "Fast Flick"],
-                        ] as const
-                      ).map(([id, label]) => (
-                        <button
-                          key={id}
-                          type="button"
-                          onClick={() => {
-                            setCurvePreset(id);
-                            if (id === "linear" && osMouse?.supported) {
-                              void handleUpdateOsMouse(false, 10);
-                            }
-                          }}
-                          className={`flex-1 h-7 rounded-md font-mono text-[10px] border transition-colors ${
-                            curvePreset === id
-                              ? "bg-[#F2F2F5] border-[#F2F2F5] text-[#0B0B0C] font-semibold"
-                              : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6] hover:text-[#F2F2F5]"
-                          }`}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    <svg
-                      viewBox="0 0 260 72"
-                      className="w-full h-18 rounded-lg bg-[#0B0B0C] border border-[#1E1E24] block"
-                    >
-                      <line x1="0" y1="68" x2="260" y2="6" stroke="#22222A" strokeWidth="1" strokeDasharray="3 3" />
-                      <path
-                        d={
-                          curvePreset === "linear"
-                            ? "M 4 68 L 256 6"
-                            : curvePreset === "micro"
-                            ? "M 4 68 Q 140 62 256 6"
-                            : "M 4 68 Q 95 16 256 6"
-                        }
-                        fill="none"
-                        stroke="#E61919"
-                        strokeWidth="2"
-                      />
-                    </svg>
-                  </div>
-
-                  {osMouse && osMouse.supported && (
-                    <div className="p-6 space-y-4">
-                      <div className="flex items-start justify-between gap-4">
-                        <div>
-                          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                            OS RAW INPUT ({osMouse.backend})
-                          </p>
-                          <h3 className="text-base font-semibold uppercase mt-0.5">
-                            POINTER ACCELERATION
-                          </h3>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleUpdateOsMouse(
-                              !osMouse.enhance_pointer_precision,
-                              osMouse.pointer_speed
-                            )
-                          }
-                          className={`h-8 px-4 rounded-lg font-mono text-[11px] font-semibold uppercase tracking-[0.08em] border transition-colors ${
-                            osMouse.enhance_pointer_precision
-                              ? "bg-[#1A0D0E] border-[#E61919] text-[#F2F2F5]"
-                              : "bg-[#0B0B0C] border-[#26262C] text-[#10B981]"
-                          }`}
-                        >
-                          {osMouse.enhance_pointer_precision ? "ON (ACCEL)" : "OFF (RAW 1:1)"}
-                        </button>
-                      </div>
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between font-mono text-[11px] text-[#9A9AA6] tabular">
-                          <span>OS POINTER SPEED</span>
-                          <span className="text-[#F2F2F5] font-semibold">
-                            {osMouse.pointer_speed} / 20 {osMouse.pointer_speed === 10 ? "· 6/11 RAW" : ""}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={1}
-                          max={20}
-                          step={1}
-                          value={osMouse.pointer_speed}
-                          onChange={(e) =>
-                            setOsMouse({ ...osMouse, pointer_speed: Number(e.target.value) })
-                          }
-                          onPointerUp={(e) =>
-                            void handleUpdateOsMouse(
-                              osMouse.enhance_pointer_precision,
-                              Number((e.target as HTMLInputElement).value)
-                            )
-                          }
-                          className="hw-slider"
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* 03 / LIGHTING */}
-            {deviceSubTab === "lighting" && (
-              <div className="max-w-xl w-full bg-[#111113] border border-[#222226] rounded-xl p-6 space-y-6">
-                <div className="flex items-center justify-between border-b border-[#222226] pb-4">
-                  <div>
-                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
-                      HID++ 0x8071
-                    </p>
-                    <h3 className="text-base font-semibold uppercase mt-0.5">LED CHANNELS</h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleRgbUpdate(
-                        config.device_id,
-                        !config.rgb_enabled,
-                        config.rgb_mode,
-                        config.rgb_color,
-                        config.rgb_brightness
-                      )
-                    }
-                    className={`h-8 px-4 font-mono text-[11px] font-semibold uppercase tracking-[0.08em] border ${
-                      config.rgb_enabled
-                        ? "bg-[#ECECEF] border-[#ECECEF] text-[#0B0B0C]"
-                        : "bg-[#0B0B0C] border-[#222226] text-[#86868F]"
-                    }`}
-                  >
-                    {config.rgb_enabled ? "ON" : "OFF"}
-                  </button>
-                </div>
-
-                <div>
-                  <label className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#6E6E78] block mb-3">
-                    FIXED COLOR ({config.rgb_color.toUpperCase()})
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      value={config.rgb_color}
-                      onChange={(e) =>
-                        handleRgbUpdate(
-                          config.device_id,
-                          true,
-                          config.rgb_mode,
-                          e.target.value,
-                          config.rgb_brightness
-                        )
-                      }
-                      className="w-9 h-9 bg-[#0B0B0C] border border-[#222226] cursor-pointer p-0.5"
-                    />
-                    {HARDWARE_SWATCHES.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        onClick={() =>
-                          handleRgbUpdate(config.device_id, true, config.rgb_mode, c, config.rgb_brightness)
-                        }
-                        style={{ backgroundColor: c }}
-                        className="w-9 h-9 border border-[#32323A] active:scale-95 transition-transform"
-                        title={c}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
+            <MouseStudio
+              device={selectedDevice}
+              config={config}
+              macros={macros}
+              osMouse={osMouse}
+              canUndo={undoStack.length > 0}
+              dpiStep={appSettings.dpi_step || 50}
+              sniperDpi={sniperDpi}
+              sniperActive={sniperActive}
+              onBack={() => setSelectedDevice(null)}
+              onUndo={() => void handleUndoConfig()}
+              onFactoryReset={() => void handleFactoryResetDevice()}
+              onLock800={() => void handleLock800Dpi()}
+              onDisableDpiButtons={() => void handleDisableDpiButtons()}
+              onDpiStagesChange={(stages, activeStage) => {
+                pushUndoSnapshot(config);
+                setConfig({ ...config, dpi_stages: stages, active_stage: activeStage });
+                void applyDpiConfig(config.device_id, stages, activeStage).then((res) => {
+                  if (res.config) setConfig(res.config);
+                  setDevices((prev) =>
+                    prev.map((d) =>
+                      d.id === config.device_id ? { ...d, active_dpi: stages[activeStage] ?? 800 } : d
+                    )
+                  );
+                  notify(res.message);
+                });
+              }}
+              onPollingRate={(hz) => void handlePollingRate(hz)}
+              onButtonAction={(btnId, act) => void handleButtonAction(btnId, act)}
+              onOnboardToggle={(enabled, slot) => void handleOnboardToggle(config.device_id, enabled, slot)}
+              onRgbUpdate={(en, mode, col, br) =>
+                void handleRgbUpdate(config.device_id, en, mode, col, br)
+              }
+              onSensorTuning={(patch) => void handleSensorTuning(patch)}
+              onUpdateOsMouse={(acc, spd) => void handleUpdateOsMouse(acc, spd)}
+              onSniperDpiChange={setSniperDpi}
+              onToggleSniperTest={() => {
+                const next = !sniperActive;
+                setSniperActive(next);
+                const targetDpi = next ? sniperDpi : config.dpi_stages[config.active_stage] ?? 800;
+                void applyDpiConfig(
+                  config.device_id,
+                  next ? [targetDpi] : config.dpi_stages,
+                  next ? 0 : config.active_stage
+                ).then((res) =>
+                  notify(next ? `Sniper Shift active (${sniperDpi} DPI)` : res.message)
+                );
+              }}
+            />
+          )}
         {/* MACROS */}
         {nav === "macros" && (
           <MacrosView
@@ -2146,7 +1563,7 @@ export default function App() {
                         )}
                       </div>
                       <p className="font-mono text-xs text-[#9A9AA6] tabular">
-                        {p.locked_dpi ? `${p.locked_dpi} DPI` : "Multi-stage"} · {p.polling_rate} Hz ·{" "}
+                        {p.locked_dpi ? `${p.locked_dpi} DPI` : "Multi-stage"} Â· {p.polling_rate} Hz Â·{" "}
                         {p.disable_dpi_buttons ? "DPI keys off" : "DPI keys on"}
                       </p>
                       {p.app_match && (
@@ -2375,7 +1792,7 @@ export default function App() {
             <div className="flex items-end justify-between border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
-                  SYSTEM MIXER · PIPEWIRE + EASYEFFECTS DSP
+                  SYSTEM MIXER Â· PIPEWIRE + EASYEFFECTS DSP
                 </p>
                 <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1 flex items-center gap-3">
                   <IconWaveform className="w-5 h-5" />
@@ -2618,7 +2035,7 @@ export default function App() {
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96]">
-                  SDK TCP Bridge · {appSettings.openrgb_host}:{appSettings.openrgb_port}
+                  SDK TCP Bridge Â· {appSettings.openrgb_host}:{appSettings.openrgb_port}
                 </p>
                 <h1 className="text-2xl font-semibold tracking-[-0.02em] mt-1">OpenRGB</h1>
               </div>
@@ -2723,7 +2140,7 @@ export default function App() {
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[#F2F2F5] truncate">{ctrl.name}</p>
                       <p className="font-mono text-[11px] text-[#8C8C96] mt-0.5 tabular">
-                        #{ctrl.index} · {ctrl.device_type} · {ctrl.led_count} LEDs
+                        #{ctrl.index} Â· {ctrl.device_type} Â· {ctrl.led_count} LEDs
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -2785,6 +2202,57 @@ export default function App() {
                   Import JSON
                   <input type="file" accept=".json" onChange={handleImportConfig} className="hidden" />
                 </label>
+              </div>
+            </div>
+
+            {/* Appearance: Primary & Secondary Theme */}
+            <div className="bg-[var(--bg-panel)] border border-[var(--border-hairline)] rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-muted)]">
+                Appearance &amp; Theme
+              </div>
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(
+                  [
+                    [
+                      "obsidian-red",
+                      "Obsidian Red (Primary)",
+                      "Pitch-black hardware studio with Tactile Red accent",
+                      "#E61919",
+                    ],
+                    [
+                      "studio-blue",
+                      "Studio Cobalt (Secondary)",
+                      "Deep gunmetal studio with G HUB-inspired cobalt accent",
+                      "#0099FF",
+                    ],
+                  ] as const
+                ).map(([id, title, desc, swatch]) => {
+                  const active = theme === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        setTheme(id);
+                        notify(`Theme: ${title}`);
+                      }}
+                      className={`p-4 rounded-xl border text-left transition-all flex items-start justify-between gap-3 ${
+                        active
+                          ? "bg-[var(--bg-elevated)] accent-border"
+                          : "bg-[var(--bg-root)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]"
+                      }`}
+                    >
+                      <div className="space-y-1">
+                        <p className="text-sm font-semibold text-[var(--fg-primary)]">{title}</p>
+                        <p className="text-xs text-[var(--fg-muted)]">{desc}</p>
+                      </div>
+                      <span
+                        className="w-4 h-4 rounded-full shrink-0 mt-0.5 border border-white/20"
+                        style={{ backgroundColor: swatch }}
+                      />
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -3315,6 +2783,17 @@ export default function App() {
           )}
           <button
             type="button"
+            onClick={() =>
+              setTheme((t) => (t === "obsidian-red" ? "studio-blue" : "obsidian-red"))
+            }
+            className="text-[#8C8C96] hover:text-[#F2F2F5] inline-flex items-center gap-1.5"
+            title="Switch Primary / Secondary Theme"
+          >
+            <span className="w-2 h-2 rounded-full bg-[var(--accent)]" />
+            {theme === "obsidian-red" ? "Obsidian" : "Cobalt"}
+          </button>
+          <button
+            type="button"
             onClick={() => setShortcutsOpen((o) => !o)}
             className="text-[#8C8C96] hover:text-[#F2F2F5] inline-flex items-center gap-1"
             title="Keyboard Shortcuts (Shift+?)"
@@ -3341,7 +2820,7 @@ export default function App() {
                 : `Install v${updateInfo.latest_version}`}
             </button>
           )}
-          <span>Tactile v{updateInfo?.current_version || liveVersion} · GPL-3.0</span>
+          <span>Tactile v{updateInfo?.current_version || liveVersion} Â· GPL-3.0</span>
         </div>
       </footer>
     </div>

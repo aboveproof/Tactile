@@ -2,16 +2,36 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  --bg-root: #0b0b0c;
-  --bg-panel: #111113;
-  --bg-elevated: #161619;
-  --border-hairline: #222226;
-  --border-strong: #32323a;
-  --fg-primary: #f2f2f5;
+:root,
+:root[data-theme="obsidian-red"] {
+  --bg-root: #060607;
+  --bg-surface: #0c0c0e;
+  --bg-panel: #131316;
+  --bg-elevated: #19191e;
+  --border-hairline: #222228;
+  --border-strong: #34343e;
+  --fg-primary: #f4f4f6;
   --fg-secondary: #b4b4be;
-  --fg-muted: #8c8c96;
-  --accent-red: #e61919;
+  --fg-muted: #848490;
+  --accent: #e61919;
+  --accent-soft: rgba(230, 25, 25, 0.14);
+  --accent-fg: #ffffff;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+:root[data-theme="studio-blue"] {
+  --bg-root: #050608;
+  --bg-surface: #0b0d11;
+  --bg-panel: #12151b;
+  --bg-elevated: #181c24;
+  --border-hairline: #212630;
+  --border-strong: #323a48;
+  --fg-primary: #f4f6fa;
+  --fg-secondary: #aeb6c4;
+  --fg-muted: #7c8596;
+  --accent: #0099ff;
+  --accent-soft: rgba(0, 153, 255, 0.16);
+  --accent-fg: #ffffff;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
@@ -46,7 +66,6 @@
     user-select: none;
   }
 
-  /* Kill ugly browser-native white number input spin buttons everywhere */
   input[type="number"]::-webkit-inner-spin-button,
   input[type="number"]::-webkit-outer-spin-button {
     -webkit-appearance: none;
@@ -64,6 +83,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+.accent-bg {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+.accent-border {
+  border-color: var(--accent);
+}
+
+.accent-text {
+  color: var(--accent);
+}
+
 /* Smooth precision hardware slider */
 input[type="range"].hw-slider {
   -webkit-appearance: none;
@@ -79,22 +111,34 @@ input[type="range"].hw-slider {
 input[type="range"].hw-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   border-radius: 9999px;
-  background: #f2f2f5;
-  border: 2px solid #0b0b0c;
+  background: #f4f4f6;
+  border: 2px solid #060607;
   cursor: pointer;
   transition: transform 120ms var(--ease-out), background-color 120ms var(--ease-out);
 }
 
 input[type="range"].hw-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.1);
+  transform: scale(1.12);
 }
 
 input[type="range"].hw-slider::-webkit-slider-thumb:active {
   transform: scale(0.95);
-  background: #e61919;
+  background: var(--accent);
+}
+
+/* Vertical precision fader for iCUE Equalizer and Mic/Sidetone */
+input[type="range"].v-fader {
+  -webkit-appearance: slider-vertical;
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 18px;
+  height: 100%;
+  background: transparent;
+  cursor: pointer;
+  outline: none;
 }
 
 ::-webkit-scrollbar {
@@ -103,16 +147,16 @@ input[type="range"].hw-slider::-webkit-slider-thumb:active {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0b0c;
+  background: var(--bg-root);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #26262c;
+  background: #26262e;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #3a3a44;
+  background: #3a3a46;
 }
 
 @keyframes tactileViewIn {
