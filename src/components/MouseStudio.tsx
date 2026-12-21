@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { DeviceConfig, DeviceSummary, MacroRecord, OsMouseSettings } from "../types";
 import { resolveDeviceImage } from "./HardwareStage";
+import { CustomSelect } from "./CustomSelect";
+import "../styles/mouse-studio.css";
 import {
   IconArrowLeft,
+  IconChevronDown,
   IconBan,
   IconCrosshair,
   IconLed,
@@ -14,7 +17,15 @@ import {
 } from "./Icons";
 
 type StudioTab = "sensitivity" | "assignments" | "lighting" | "settings";
-type CommandCategory = "commands" | "macros" | "system";
+type CommandCategory = "commands" | "actions" | "macros" | "system";
+
+interface CmdItem {
+  value: string;
+  label: string;
+  cat: CommandCategory;
+  section: string;
+  desc: string;
+}
 
 interface MouseStudioProps {
   device: DeviceSummary;
@@ -51,20 +62,51 @@ const PRO_RATES = [125, 250, 500, 1000, 2000, 4000, 8000];
 const CORE_RATES = [1000, 500, 250, 125];
 const SWATCHES = ["#E61919", "#0099FF", "#FFFFFF", "#F59E0B", "#10B981", "#A855F7"];
 
-const BASE_COMMANDS: { value: string; label: string; group: CommandCategory; desc: string }[] = [
-  { value: "left_click", label: "Primary Click", group: "commands", desc: "Standard left mouse click" },
-  { value: "right_click", label: "Secondary Click", group: "commands", desc: "Standard right mouse click" },
-  { value: "middle_click", label: "Middle Click", group: "commands", desc: "Wheel click / open tab" },
-  { value: "back", label: "Back", group: "commands", desc: "Browser & game mouse 4" },
-  { value: "forward", label: "Forward", group: "commands", desc: "Browser & game mouse 5" },
-  { value: "scroll_left", label: "Scroll Left", group: "commands", desc: "Tilt wheel left" },
-  { value: "scroll_right", label: "Scroll Right", group: "commands", desc: "Tilt wheel right" },
-  { value: "disabled", label: "Disabled", group: "system", desc: "Block hardware button input" },
-  { value: "dpi_shift", label: "DPI Shift", group: "system", desc: "Hold for sniper DPI speed" },
-  { value: "dpi_up", label: "DPI Up", group: "system", desc: "Step to next DPI stage" },
-  { value: "dpi_down", label: "DPI Down", group: "system", desc: "Step to previous DPI stage" },
-  { value: "profile_cycle", label: "Profile Cycle", group: "system", desc: "Switch onboard memory slot" },
+const BASE_COMMANDS: CmdItem[] = [
+  { value: "left_click", label: "Primary Click", cat: "commands", section: "Mouse buttons", desc: "Standard left click" },
+  { value: "right_click", label: "Secondary Click", cat: "commands", section: "Mouse buttons", desc: "Standard right click" },
+  { value: "middle_click", label: "Middle Click", cat: "commands", section: "Mouse buttons", desc: "Wheel click, opens tabs" },
+  { value: "back", label: "Back", cat: "commands", section: "Navigation", desc: "Mouse button 4" },
+  { value: "forward", label: "Forward", cat: "commands", section: "Navigation", desc: "Mouse button 5" },
+  { value: "scroll_left", label: "Scroll Left", cat: "commands", section: "Scrolling", desc: "Tilt the wheel left" },
+  { value: "scroll_right", label: "Scroll Right", cat: "commands", section: "Scrolling", desc: "Tilt the wheel right" },
+  { value: "dpi_up", label: "DPI Up", cat: "actions", section: "Sensitivity", desc: "Step to the next DPI speed" },
+  { value: "dpi_down", label: "DPI Down", cat: "actions", section: "Sensitivity", desc: "Step to the previous DPI speed" },
+  { value: "dpi_shift", label: "DPI Shift", cat: "actions", section: "Sensitivity", desc: "Hold for the shift DPI speed" },
+  { value: "profile_cycle", label: "Profile Cycle", cat: "actions", section: "Profiles", desc: "Switch onboard memory slot" },
+  { value: "disabled", label: "Disabled", cat: "system", section: "Device", desc: "Block this button" },
 ];
+
+const TAB_LABELS: [CommandCategory, string][] = [
+  ["commands", "COMMANDS"],
+  ["actions", "ACTIONS"],
+  ["macros", "MACROS"],
+  ["system", "SYSTEM"],
+];
+
+const EFFECT_OPTIONS = [
+  { value: "fixed", label: "Fixed" },
+  { value: "breathing", label: "Breathing" },
+  { value: "cycle", label: "Color cycle" },
+  { value: "off", label: "Off" },
+];
+
+const IconSearch: React.FC<{ className?: string }> = ({ className }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </svg>
+);
+
+function errText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "string") return e;
+  return "Unknown error";
+}
+
+function fmtRate(rate: number): string {
+  return rate >= 1000 ? `${rate / 1000}K` : String(rate);
+}
 
 interface CalloutDef {
   id: number;
@@ -194,6 +236,11 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
   const [selectedBtnId, setSelectedBtnId] = useState<number>(7);
   const [cmdCat, setCmdCat] = useState<CommandCategory>("commands");
   const [cmdSearch, setCmdSearch] = useState("");
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [dragAction, setDragAction] = useState<string | null>(null);
+  const [dropOver, setDropOver] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [colorOpen, setColorOpen] = useState(false);
   const [editingStageIdx, setEditingStageIdx] = useState<number | null>(null);
   const [editingDpiText, setEditingDpiText] = useState("");
   const [showHighHz, setShowHighHz] = useState(config.polling_rate > 1000);
@@ -262,20 +309,79 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
 
   const selectedBtn = config.buttons.find((b) => b.id === selectedBtnId) ?? config.buttons[0] ?? null;
 
-  const filteredCommands = useMemo(() => {
+  // Wraps handlers so sync and async failures reach the user as text instead of vanishing.
+  const guard =
+    <A extends unknown[]>(label: string, fn: (...a: A) => unknown) =>
+    (...a: A) => {
+      try {
+        const r = fn(...a) as { then?: unknown; catch?: (cb: (e: unknown) => void) => unknown } | undefined;
+        if (r && typeof r.then === "function" && typeof r.catch === "function") {
+          r.catch((e: unknown) => setNotice(`${label} failed: ${errText(e)}`));
+        }
+      } catch (e) {
+        setNotice(`${label} failed: ${errText(e)}`);
+      }
+    };
+  const assign = guard("Assigning the command", onButtonAction);
+  const doRate = guard("Changing the report rate", onPollingRate);
+  const doReset = guard("Restoring defaults", onFactoryReset);
+  const doLock = guard("Locking DPI", onLock800);
+  const doKill = guard("Disabling DPI keys", onDisableDpiButtons);
+  const doUndo = guard("Undo", onUndo);
+  const doOnboard = guard("Switching onboard memory", onOnboardToggle);
+  const doRgb = guard("Updating lighting", onRgbUpdate);
+  const doTuning = guard("Updating sensor tuning", onSensorTuning);
+  const doOsMouse = guard("Updating pointer settings", onUpdateOsMouse);
+
+  const cmdGroups = useMemo(() => {
     const q = cmdSearch.trim().toLowerCase();
-    const macroItems = macros.map((m) => ({
+    const macroItems: CmdItem[] = macros.map((m) => ({
       value: `macro:${m.id}`,
       label: m.name,
-      group: "macros" as CommandCategory,
-      desc: `${m.steps.length} steps · ${m.mode}`,
+      cat: "macros",
+      section: "Your macros",
+      desc: `${m.steps.length} steps \u00B7 ${m.mode}`,
     }));
-    const pool = cmdCat === "macros" ? macroItems : BASE_COMMANDS.filter((c) => c.group === cmdCat);
-    if (!q) return pool;
-    return [...BASE_COMMANDS, ...macroItems].filter(
-      (c) => c.label.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q)
-    );
+    const all = [...BASE_COMMANDS, ...macroItems];
+    const pool = q
+      ? all.filter((c) => c.label.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q))
+      : all.filter((c) => c.cat === cmdCat);
+    const map = new Map<string, CmdItem[]>();
+    for (const c of pool) {
+      const key = q ? "Results" : c.section;
+      map.set(key, [...(map.get(key) ?? []), c]);
+    }
+    return Array.from(map.entries());
   }, [cmdCat, cmdSearch, macros]);
+
+  const hasShiftButton = config.buttons.some((b) => b.action === "dpi_shift");
+
+  const assignTo = (buttonId: number, action: string) => {
+    const known = BASE_COMMANDS.some((c) => c.value === action) || macros.some((m) => `macro:${m.id}` === action);
+    if (!known) {
+      setNotice("That command is not available for this device.");
+      return;
+    }
+    setSelectedBtnId(buttonId);
+    assign(buttonId, action);
+  };
+
+  const dropProps = (id: number) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!dragAction) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      if (dropOver !== id) setDropOver(id);
+    },
+    onDragLeave: () => setDropOver((cur) => (cur === id ? null : cur)),
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault();
+      const action = e.dataTransfer.getData("text/plain") || dragAction;
+      setDropOver(null);
+      setDragAction(null);
+      if (action) assignTo(id, action);
+    },
+  });
 
   const handleTrackClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!trackRef.current || config.dpi_stages.length >= 5) return;
@@ -315,66 +421,76 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
     };
   }, [imgMeta, imgSrc]);
 
+  const hex = device.vendor_id.toString(16).toUpperCase().padStart(4, "0") + ":" + device.product_id.toString(16).toUpperCase().padStart(4, "0");
+  const railBtn = (active: boolean) =>
+    `w-11 h-11 rounded-xl flex items-center justify-center transition-all duration-150 ${
+      active
+        ? "accent-bg shadow-lg"
+        : "text-[var(--fg-muted)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-elevated)]"
+    }`;
+  const panelCls =
+    "w-[340px] shrink-0 m-4 mr-0 ms-card p-6 overflow-y-auto flex flex-col gap-6";
+  const toggleCls =
+    "ms-toggle h-8 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-root)] text-[12px] font-medium text-[var(--fg-muted)] transition-colors duration-150 hover:text-[var(--fg-primary)]";
+
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-root)] animate-view-in">
-      {/* Studio Top Bar (G HUB style) */}
-      <div className="h-14 shrink-0 px-6 border-b border-[var(--border-hairline)] flex items-center justify-between gap-4 bg-[var(--bg-root)]">
+      {/* Header: device name as title, quick actions on the right */}
+      <div className="shrink-0 px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
           <button
             type="button"
             onClick={onBack}
-            className="h-8 w-8 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] hover:border-[var(--fg-primary)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] flex items-center justify-center transition-colors active:scale-95"
-            title="Back to Devices"
+            aria-label="Back to devices"
+            title="Back to devices"
+            className="h-10 w-10 shrink-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-panel)] hover:border-[var(--fg-primary)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] flex items-center justify-center transition-colors duration-150 active:scale-95"
           >
             <IconArrowLeft className="w-4 h-4" />
           </button>
           <div className="min-w-0">
-            <h1 className="text-lg font-semibold tracking-[-0.02em] uppercase text-[var(--fg-primary)] truncate">
+            <h1 className="text-[30px] leading-[1.1] font-semibold tracking-[-0.03em] text-[var(--fg-primary)] truncate">
               {device.name}
             </h1>
-            <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-muted)] tabular">
-              {device.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
-              {device.product_id.toString(16).toUpperCase().padStart(4, "0")} · {device.backend} ·{" "}
-              {config.onboard_mode ? `ONBOARD SLOT 0${config.onboard_slot}` : "HOST MODE"}
+            <p className="mt-1 font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-muted)] tabular truncate">
+              {hex} {"\u00B7"} {device.backend} {"\u00B7"}{" "}
+              {config.onboard_mode ? `Onboard slot ${config.onboard_slot}` : "Host mode"}
             </p>
           </div>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {canUndo && (
-            <button
-              type="button"
-              onClick={onUndo}
-              title="Undo last change (Ctrl+Z)"
-              className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] hover:border-[var(--fg-primary)] font-mono text-[11px] text-[var(--fg-primary)] inline-flex items-center gap-1.5"
-            >
+            <button type="button" onClick={() => doUndo()} title="Undo last change (Ctrl+Z)" className="ms-btn">
               <IconUndo className="w-3.5 h-3.5" />
               Undo
             </button>
           )}
-          <button
-            type="button"
-            onClick={onLock800}
-            className="h-8 px-3.5 rounded-lg bg-[var(--fg-primary)] text-[#060607] hover:bg-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
-          >
+          <button type="button" onClick={() => doLock()} className="ms-btn">
             <IconLock className="w-3.5 h-3.5" />
             Lock 800 DPI
           </button>
-          <button
-            type="button"
-            onClick={onDisableDpiButtons}
-            className="h-8 px-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-panel)] hover:border-[var(--accent)] text-xs font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] inline-flex items-center gap-1.5"
-          >
+          <button type="button" onClick={() => doKill()} className="ms-btn">
             <IconBan className="w-3.5 h-3.5" />
             Kill DPI Keys
           </button>
         </div>
       </div>
 
-      {/* Main Split Body: Left Icon Rail + Floating Control Panel + Pure Obsidian Stage */}
+      {notice && (
+        <div
+          role="alert"
+          className="shrink-0 mx-6 mt-3 px-4 py-2 rounded-xl border border-[#E61919]/50 bg-[#E61919]/10 text-[12px] text-[var(--fg-primary)] flex items-center justify-between gap-3"
+        >
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} className="text-[12px] font-medium text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]">
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left 52px Vertical Icon Rail (G HUB Signature) */}
-        <aside className="w-[54px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-surface)] py-4 flex flex-col items-center justify-between">
+        {/* Icon rail */}
+        <nav aria-label="Mouse sections" className="w-[72px] shrink-0 py-4 flex flex-col items-center justify-between">
           <div className="flex flex-col items-center gap-2">
             {(
               [
@@ -382,275 +498,145 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                 ["assignments", "Assignments", IconPlus],
                 ["lighting", "Lighting", IconLed],
               ] as const
-            ).map(([id, label, Icon]) => {
-              const active = tab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  title={label}
-                  onClick={() => setTab(id)}
-                  className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
-                    active
-                      ? "accent-bg shadow-lg"
-                      : "text-[var(--fg-muted)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-elevated)]"
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                </button>
-              );
-            })}
+            ).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                title={label}
+                aria-label={label}
+                aria-current={tab === id ? "page" : undefined}
+                onClick={() => setTab(id)}
+                className={railBtn(tab === id)}
+              >
+                <Icon className="w-[18px] h-[18px]" />
+              </button>
+            ))}
           </div>
-
           <button
             type="button"
-            title="Device Settings & Onboard Memory"
+            title="Device settings and onboard memory"
+            aria-label="Device settings and onboard memory"
+            aria-current={tab === "settings" ? "page" : undefined}
             onClick={() => setTab("settings")}
-            className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all duration-150 ${
-              tab === "settings"
-                ? "accent-bg shadow-lg"
-                : "text-[var(--fg-muted)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-elevated)]"
-            }`}
+            className={railBtn(tab === "settings")}
           >
-            <IconOnboardChip className="w-4 h-4" />
+            <IconOnboardChip className="w-[18px] h-[18px]" />
           </button>
-        </aside>
+        </nav>
 
-        {/* SENSITIVITY (DPI) VIEW — 1:1 G HUB HORIZONTAL RULER */}
+        {/* SENSITIVITY */}
         {tab === "sensitivity" && (
           <div className="flex-1 flex min-h-0 overflow-hidden">
-            {/* Floating Left Control Sidebar */}
-            <div className="w-[300px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-panel)] p-5 overflow-y-auto flex flex-col justify-between gap-6">
-              <div className="space-y-6">
-                <div>
-                  <h2 className="text-base font-semibold text-[var(--fg-primary)]">Sensitivity (DPI)</h2>
-                  <p className="text-xs text-[var(--fg-muted)] mt-1 leading-relaxed">
-                    Click any stage below or click the ruler to add a new DPI speed (up to 5).
-                  </p>
-                </div>
+            <section aria-label="Sensitivity" className={panelCls}>
+              <div className="space-y-2">
+                <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--fg-primary)]">Sensitivity (DPI)</h2>
+                <p className="text-[13px] leading-relaxed text-[var(--fg-muted)]">
+                  DPI is the speed of your mouse on the screen. Use DPI buttons on your mouse to quickly change the DPI speed.
+                </p>
+              </div>
 
-                {/* G HUB Underline DPI List */}
-                <div className="space-y-2">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                    DPI Speeds
-                  </p>
-                  <div className="flex flex-wrap items-center gap-3.5">
-                    {config.dpi_stages.map((stageDpi, idx) => {
-                      const dpi = rulerDraft?.idx === idx ? rulerDraft.dpi : stageDpi;
-                      const active = config.active_stage === idx || rulerDraft?.idx === idx;
-                      return (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => onDpiStagesChange(config.dpi_stages, idx)}
-                          className={`pb-1 font-mono text-sm tabular border-b-2 transition-colors ${
-                            active
-                              ? "text-[var(--fg-primary)] font-semibold accent-border"
-                              : "text-[var(--fg-muted)] border-transparent hover:text-[var(--fg-primary)]"
-                          }`}
-                        >
-                          {dpi}
-                        </button>
-                      );
-                    })}
-                  </div>
+              <div className="space-y-3">
+                <p className="ms-label">DPI Speeds</p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {config.dpi_stages.map((stageDpi, idx) => {
+                    const dpi = rulerDraft?.idx === idx ? rulerDraft.dpi : stageDpi;
+                    const active = config.active_stage === idx || rulerDraft?.idx === idx;
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onDpiStagesChange(config.dpi_stages, idx)}
+                        className={`pb-1 font-mono text-[15px] tabular border-b-2 transition-colors duration-150 ${
+                          active
+                            ? "text-[#F59E0B] font-semibold border-[#F59E0B]"
+                            : "text-[var(--fg-secondary)] border-transparent hover:text-[var(--fg-primary)]"
+                        }`}
+                      >
+                        {dpi}
+                      </button>
+                    );
+                  })}
                 </div>
+                <p className="text-[12px] leading-relaxed text-[var(--fg-muted)]">
+                  Select a number to make it the active speed. Click the ruler to add a speed, up to 5.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab("assignments")}
+                  className="text-[11px] font-semibold uppercase tracking-[0.08em] accent-text hover:underline underline-offset-4"
+                >
+                  Assign these to your mouse
+                </button>
+              </div>
 
-                {/* Report Rate Radio Dots */}
-                <div className="space-y-3 pt-4 border-t border-[var(--border-hairline)]">
-                  <div className="flex items-center justify-between">
-                    <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                      Report Rate (Per Second)
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setShowHighHz((v) => !v)}
-                      className="font-mono text-[10px] text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-                    >
-                      {showHighHz ? "1K Max" : "2K–8K"}
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-4 gap-2">
-                    {(showHighHz ? PRO_RATES : CORE_RATES).map((rate) => {
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="ms-label">Report rate (per second)</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowHighHz((v) => !v)}
+                    className="text-[11px] text-[var(--fg-muted)] hover:text-[var(--fg-primary)] transition-colors duration-150"
+                  >
+                    {showHighHz ? "Up to 1K" : "Show 2K to 8K"}
+                  </button>
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label="Report rate"
+                  className="grid gap-1"
+                  style={{ gridTemplateColumns: `repeat(${(showHighHz ? PRO_RATES : CORE_RATES).length}, minmax(0, 1fr))` }}
+                >
+                  {[...(showHighHz ? PRO_RATES : CORE_RATES)]
+                    .sort((a, b) => a - b)
+                    .map((rate) => {
                       const active = config.polling_rate === rate;
                       return (
                         <button
                           key={rate}
                           type="button"
-                          onClick={() => onPollingRate(rate)}
-                          className="flex flex-col items-center gap-1.5 py-1.5 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors"
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => doRate(rate)}
+                          className="flex flex-col items-center gap-2 py-2 rounded-lg hover:bg-[var(--bg-elevated)] transition-colors duration-150"
                         >
                           <span
-                            className={`font-mono text-[11px] tabular ${
+                            className={`font-mono text-[12px] tabular ${
                               active ? "text-[var(--fg-primary)] font-semibold" : "text-[var(--fg-muted)]"
                             }`}
                           >
-                            {rate >= 1000 && showHighHz ? `${rate / 1000}K` : rate}
+                            {fmtRate(rate)}
                           </span>
-                          <span
-                            className={`w-3 h-3 rounded-full border-2 flex items-center justify-center ${
-                              active ? "border-[var(--fg-primary)]" : "border-[#4A4A56]"
-                            }`}
-                          >
-                            {active && <span className="w-1.5 h-1.5 rounded-full bg-[var(--fg-primary)]" />}
-                          </span>
+                          <span className="ms-radio" />
                         </button>
                       );
                     })}
-                  </div>
                 </div>
-
-                {/* Optical Sensor Registers */}
-                <div className="space-y-3.5 pt-4 border-t border-[var(--border-hairline)]">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                    Optical Sensor Tuning
-                  </p>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs text-[var(--fg-secondary)]">Lift-Off Distance</span>
-                    <div className="flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-root)] p-0.5">
-                      {[1, 2].map((mm) => (
-                        <button
-                          key={mm}
-                          type="button"
-                          onClick={() => onSensorTuning({ lod_mm: mm })}
-                          className={`h-6 px-2.5 rounded font-mono text-[10px] ${
-                            (config.lod_mm ?? 1) === mm
-                              ? "bg-[var(--fg-primary)] text-[#060607] font-semibold"
-                              : "text-[var(--fg-muted)]"
-                          }`}
-                        >
-                          {mm}mm
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[var(--fg-secondary)]">Click Debounce</span>
-                      <span className="font-mono text-[11px] tabular text-[var(--fg-primary)]">
-                        {draftDebounce ?? config.debounce_ms ?? 4} ms
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={0}
-                      max={16}
-                      step={1}
-                      value={draftDebounce ?? config.debounce_ms ?? 4}
-                      onChange={(e) => setDraftDebounce(Number(e.target.value))}
-                      onPointerUp={(e) => {
-                        const v = Number((e.target as HTMLInputElement).value);
-                        setDraftDebounce(null);
-                        onSensorTuning({ debounce_ms: v });
-                      }}
-                      onKeyUp={(e) => {
-                        const v = Number((e.target as HTMLInputElement).value);
-                        setDraftDebounce(null);
-                        onSensorTuning({ debounce_ms: v });
-                      }}
-                      className="hw-slider"
-                    />
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        ["motion_sync", "Motion Sync", config.motion_sync ?? false],
-                        ["angle_snapping", "Angle Snap", config.angle_snapping ?? false],
-                        ["ripple_control", "Ripple", config.ripple_control ?? false],
-                      ] as const
-                    ).map(([k, label, on]) => (
-                      <button
-                        key={k}
-                        type="button"
-                        onClick={() => onSensorTuning({ [k]: !on })}
-                        className={`h-7 rounded-md font-mono text-[10px] border transition-colors ${
-                          on
-                            ? "accent-border bg-[var(--accent-soft)] text-[var(--fg-primary)] font-semibold"
-                            : "border-[var(--border-hairline)] bg-[var(--bg-root)] text-[var(--fg-muted)]"
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* OS Raw Pointer Control */}
-                {osMouse?.supported && (
-                  <div className="space-y-2.5 pt-4 border-t border-[var(--border-hairline)]">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-[var(--fg-secondary)]">OS Pointer Accel</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onUpdateOsMouse(!osMouse.enhance_pointer_precision, osMouse.pointer_speed)
-                        }
-                        className={`h-6 px-2.5 rounded font-mono text-[10px] font-semibold border ${
-                          osMouse.enhance_pointer_precision
-                            ? "accent-border bg-[var(--accent-soft)] text-[var(--fg-primary)]"
-                            : "border-[#10B981]/50 bg-[#0B1914] text-[#10B981]"
-                        }`}
-                      >
-                        {osMouse.enhance_pointer_precision ? "ON" : "RAW 1:1"}
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between font-mono text-[10px] text-[var(--fg-muted)] tabular">
-                      <span>OS Speed</span>
-                      <span>
-                        {draftOsSpeed ?? osMouse.pointer_speed}/20{" "}
-                        {(draftOsSpeed ?? osMouse.pointer_speed) === 10 ? "(6/11)" : ""}
-                      </span>
-                    </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={20}
-                      step={1}
-                      value={draftOsSpeed ?? osMouse.pointer_speed}
-                      onChange={(e) => setDraftOsSpeed(Number(e.target.value))}
-                      onPointerUp={(e) => {
-                        const v = Number((e.target as HTMLInputElement).value);
-                        setDraftOsSpeed(null);
-                        onUpdateOsMouse(osMouse.enhance_pointer_precision, v);
-                      }}
-                      onKeyUp={(e) => {
-                        const v = Number((e.target as HTMLInputElement).value);
-                        setDraftOsSpeed(null);
-                        onUpdateOsMouse(osMouse.enhance_pointer_precision, v);
-                      }}
-                      className="hw-slider"
-                    />
-                  </div>
-                )}
               </div>
 
               <button
                 type="button"
-                onClick={onFactoryReset}
-                className="w-full h-9 rounded-lg bg-[var(--bg-elevated)] hover:bg-[#24242C] border border-[var(--border-hairline)] font-mono text-[11px] uppercase tracking-[0.06em] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] inline-flex items-center justify-center gap-2 transition-colors"
+                onClick={() => doReset()}
+                className="mt-auto w-full h-10 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-elevated)] hover:border-[var(--fg-primary)] text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] inline-flex items-center justify-center gap-2 transition-colors duration-150"
               >
                 <IconReset className="w-3.5 h-3.5" />
-                Restore Default Settings
+                Restore default settings
               </button>
-            </div>
+            </section>
 
-            {/* Right Pure Obsidian Horizontal DPI Ruler Stage */}
             <div className="flex-1 flex flex-col items-center justify-center p-10 overflow-y-auto">
               <div className="w-full max-w-3xl space-y-10">
-                <div className="text-center space-y-2">
-                  <h2 className="text-lg font-semibold uppercase tracking-[0.08em] text-[var(--fg-primary)]">
-                    DPI Speeds
-                  </h2>
-                  <div className="inline-flex items-center gap-2 font-mono text-[11px] text-[#F59E0B]">
+                <div className="text-center space-y-3">
+                  <h2 className="text-[22px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-primary)]">DPI Speeds</h2>
+                  <div className="inline-flex items-center gap-2 font-mono text-[12px] tabular text-[#F59E0B]">
                     <span className="inline-block w-2.5 h-2.5 rotate-45 bg-[#F59E0B]" />
                     <span>DPI SHIFT SPEED ({sniperDpi} DPI)</span>
                   </div>
-                  <p className="text-xs text-[var(--fg-muted)]">
-                    Scroll over the ruler to change the active stage (hold Shift for 10x steps). Drag a knob, click a number to type a value, or click the track to add a stage.
+                  <p className="text-[12px] text-[var(--fg-muted)]">
+                    Scroll over the ruler to change the active speed. Hold Shift for 10x steps. Drag a knob, select a number to type a value, or click the track to add a speed.
                   </p>
                 </div>
 
-                {/* Interactive Horizontal Multi-Stage DPI Track */}
                 <div ref={stageRef} className="dpi-stage pt-16 pb-12 px-6 select-none rounded-2xl">
                   <div
                     ref={trackRef}
@@ -667,7 +653,6 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                         )}%`,
                       }}
                     />
-                    {/* Tick marks */}
                     {[100, 1000, 2000, 3000, 4000, 14800, 25600].map((tick) => (
                       <div
                         key={tick}
@@ -675,13 +660,10 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                         className="absolute top-0 -translate-x-1/2 flex flex-col items-center pointer-events-none"
                       >
                         <span className="w-px h-3 -mt-0.5 bg-[#3A3A46]" />
-                        <span className="mt-4 font-mono text-[10px] text-[var(--fg-muted)] tabular">
-                          {tick}
-                        </span>
+                        <span className="mt-4 font-mono text-[11px] text-[var(--fg-muted)] tabular">{tick}</span>
                       </div>
                     ))}
 
-                    {/* Stage Dots & Floating Editable Numbers */}
                     {config.dpi_stages.map((stageDpi, idx) => {
                       const dpi = rulerDraft?.idx === idx ? rulerDraft.dpi : stageDpi;
                       const active = config.active_stage === idx || rulerDraft?.idx === idx;
@@ -698,6 +680,7 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                               <input
                                 autoFocus
                                 type="number"
+                                aria-label={`Type DPI for speed ${idx + 1}`}
                                 value={editingDpiText}
                                 onChange={(e) => setEditingDpiText(e.target.value)}
                                 onBlur={() => commitManualDpi(idx)}
@@ -714,8 +697,8 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                                   setEditingStageIdx(idx);
                                   setEditingDpiText(String(dpi));
                                 }}
-                                title="Click to type exact DPI"
-                                className={`font-mono text-sm font-semibold tabular px-1.5 py-0.5 rounded transition-colors ${
+                                title="Select to type an exact DPI"
+                                className={`font-mono text-sm font-semibold tabular px-1.5 py-0.5 rounded transition-colors duration-150 ${
                                   active
                                     ? "text-[#F59E0B] border-b-2 border-[#F59E0B]"
                                     : "text-[var(--fg-primary)] hover:text-[#F59E0B]"
@@ -729,7 +712,7 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                           <button
                             type="button"
                             title={`${dpi} DPI. Drag, scroll, or use arrow keys to adjust`}
-                            aria-label={`DPI stage ${idx + 1}: ${dpi}`}
+                            aria-label={`DPI speed ${idx + 1}: ${dpi}`}
                             onPointerDown={(e) => {
                               if (e.button !== 0) return;
                               e.currentTarget.setPointerCapture(e.pointerId);
@@ -739,8 +722,8 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                             onPointerMove={(e) => {
                               if (dragIdx.current !== idx || !trackRef.current) return;
                               const rect = trackRef.current.getBoundingClientRect();
-                              const pct = ((e.clientX - rect.left) / rect.width) * 100;
-                              setRulerDraft({ idx, dpi: pctToDpi(pct, dpiStep) });
+                              const p = ((e.clientX - rect.left) / rect.width) * 100;
+                              setRulerDraft({ idx, dpi: pctToDpi(p, dpiStep) });
                             }}
                             onPointerUp={() => {
                               if (dragIdx.current !== idx) return;
@@ -780,9 +763,9 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                                     : Math.min(config.active_stage, next.length - 1);
                                 onDpiStagesChange(next, nextActive);
                               }}
-                              className="absolute top-6 font-mono text-[9px] text-[var(--fg-muted)] hover:text-[#E61919]"
+                              className="absolute top-6 text-[11px] text-[var(--fg-muted)] hover:text-[#E61919] transition-colors duration-150"
                             >
-                              REMOVE
+                              Remove
                             </button>
                           )}
                         </div>
@@ -791,19 +774,17 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                   </div>
                 </div>
 
-                {/* Fine-tune slider for active stage + Sniper Shift */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-4">
-                  <div className="p-4 rounded-xl bg-[var(--bg-panel)] border border-[var(--border-hairline)] space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="ms-card p-4 space-y-3">
                     <div className="flex items-center justify-between">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[var(--fg-muted)]">
-                        Active Stage Fine Tune
-                      </span>
+                      <span className="ms-label">Active speed fine tune</span>
                       <span className="font-mono text-sm font-semibold tabular text-[var(--fg-primary)]">
                         {draftDpi ?? config.dpi_stages[config.active_stage] ?? 800} DPI
                       </span>
                     </div>
                     <input
                       type="range"
+                      aria-label="Active speed fine tune"
                       min={100}
                       max={Math.max(6400, config.dpi_stages[config.active_stage] ?? 800)}
                       step={dpiStep || 50}
@@ -827,25 +808,30 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     />
                   </div>
 
-                  <div className="p-4 rounded-xl bg-[var(--bg-panel)] border border-[var(--border-hairline)] space-y-3">
-                    <div className="flex items-center justify-between">
-                      <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#F59E0B]">
-                        Sniper DPI Shift Target
-                      </span>
+                  <div className="ms-card p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="ms-label !text-[#F59E0B]">DPI shift speed</span>
                       <button
                         type="button"
-                        onClick={onToggleSniperTest}
-                        className={`h-6 px-2.5 rounded font-mono text-[10px] font-semibold border ${
+                        onClick={() => {
+                          try {
+                            onToggleSniperTest();
+                          } catch (e) {
+                            setNotice(`Testing the shift speed failed: ${errText(e)}`);
+                          }
+                        }}
+                        className={`h-7 px-3 rounded-lg text-[11px] font-semibold border tabular transition-colors duration-150 ${
                           sniperActive
                             ? "bg-[#F59E0B] border-[#F59E0B] text-[#060607]"
                             : "bg-[var(--bg-root)] border-[var(--border-hairline)] text-[var(--fg-primary)]"
                         }`}
                       >
-                        {sniperActive ? `ACTIVE (${sniperDpi})` : `TEST ${sniperDpi} DPI`}
+                        {sniperActive ? `Active (${sniperDpi})` : `Test ${sniperDpi} DPI`}
                       </button>
                     </div>
                     <input
                       type="range"
+                      aria-label="DPI shift speed"
                       min={200}
                       max={1600}
                       step={50}
@@ -855,96 +841,135 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     />
                   </div>
                 </div>
+
+                {!hasShiftButton && (
+                  <p className="text-center text-[13px] text-[#F59E0B]">
+                    DPI Shift needs to be assigned to a button on your mouse to quickly switch to the DPI Shift speed.
+                  </p>
+                )}
               </div>
             </div>
           </div>
         )}
 
-        {/* ASSIGNMENTS VIEW — 1:1 G HUB CALLOUT LINES + SEARCHABLE COMMANDS */}
+        {/* ASSIGNMENTS */}
         {tab === "assignments" && (
-          <div className="flex-1 flex min-h-0 overflow-hidden">
-            {/* Searchable Left Commands Drawer */}
-            <div className="w-[300px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-panel)] p-5 flex flex-col gap-4 overflow-hidden">
-              <div>
-                <h2 className="text-base font-semibold text-[var(--fg-primary)]">Assignments</h2>
-                <p className="text-xs text-[var(--fg-muted)] mt-1">
-                  Select a button on the mouse, then click a command below to assign it.
+          <div className={`flex-1 flex min-h-0 overflow-hidden ${dragAction ? "ms-dragging" : ""}`}>
+            <section aria-label="Assignments" className={`${panelCls} !gap-4`}>
+              <div className="space-y-2">
+                <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--fg-primary)]">Assignments</h2>
+                <p className="text-[13px] leading-relaxed text-[var(--fg-muted)]">
+                  Drag a command onto a target to assign it to this device.
                 </p>
               </div>
 
-              <div className="flex items-center gap-4 border-b border-[var(--border-hairline)] pb-2">
-                {(
-                  [
-                    ["commands", "COMMANDS"],
-                    ["system", "SYSTEM"],
-                    ["macros", "MACROS"],
-                  ] as const
-                ).map(([k, label]) => (
+              <div role="tablist" aria-label="Command types" className="flex flex-wrap gap-x-5 gap-y-2">
+                {TAB_LABELS.map(([k, label]) => (
                   <button
                     key={k}
                     type="button"
+                    role="tab"
+                    aria-selected={cmdCat === k}
                     onClick={() => setCmdCat(k)}
-                    className={`font-mono text-[11px] pb-1 border-b-2 transition-colors ${
-                      cmdCat === k
-                        ? "text-[var(--fg-primary)] font-semibold accent-border"
-                        : "text-[var(--fg-muted)] border-transparent hover:text-[var(--fg-primary)]"
-                    }`}
+                    className="ms-tab"
                   >
                     {label}
                   </button>
                 ))}
               </div>
 
-              <input
-                value={cmdSearch}
-                onChange={(e) => setCmdSearch(e.target.value)}
-                placeholder="Search for a command..."
-                className="h-9 px-3 rounded-lg bg-[var(--bg-root)] border border-[var(--border-hairline)] text-xs text-[var(--fg-primary)] focus:outline-none focus:border-[var(--fg-primary)]"
-              />
+              <label className="ms-field h-10 px-3 flex items-center gap-2">
+                <IconSearch className="w-4 h-4 text-[var(--fg-muted)] shrink-0" />
+                <input
+                  value={cmdSearch}
+                  onChange={(e) => setCmdSearch(e.target.value)}
+                  aria-label="Search commands"
+                  placeholder="Search"
+                  className="flex-1 min-w-0 bg-transparent text-[13px] text-[var(--fg-primary)] placeholder:text-[var(--fg-muted)] outline-none"
+                />
+              </label>
 
               {selectedBtn && (
-                <div className="px-3 py-2 rounded-lg bg-[var(--bg-root)] border border-[var(--border-hairline)] flex items-center justify-between text-xs">
-                  <span className="text-[var(--fg-muted)]">Target:</span>
-                  <span className="font-semibold text-[var(--fg-primary)]">{selectedBtn.label}</span>
+                <div className="px-3 py-2 rounded-xl bg-[var(--bg-root)] border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12px]">
+                  <span className="text-[var(--fg-muted)]">Target</span>
+                  <span className="font-semibold text-[var(--fg-primary)] truncate">{selectedBtn.label}</span>
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
-                {filteredCommands.map((cmd) => {
-                  const isAssigned = selectedBtn?.action === cmd.value;
+              <div className="flex-1 min-h-0 overflow-y-auto -mx-2 px-2">
+                {cmdGroups.length === 0 && (
+                  <p className="py-6 text-center text-[12px] text-[var(--fg-muted)]">
+                    {cmdSearch.trim()
+                      ? "No commands match your search."
+                      : cmdCat === "macros"
+                      ? "You have no macros yet. Create one in the Macros section."
+                      : "No commands in this group."}
+                  </p>
+                )}
+                {cmdGroups.map(([section, items]) => {
+                  const isCollapsed = collapsed.has(section);
                   return (
-                    <button
-                      key={cmd.value}
-                      type="button"
-                      disabled={!selectedBtn}
-                      onClick={() => selectedBtn && onButtonAction(selectedBtn.id, cmd.value)}
-                      className={`w-full py-2.5 px-2.5 text-left rounded-lg flex items-center justify-between gap-2 transition-colors ${
-                        isAssigned
-                          ? "bg-[var(--accent-soft)] text-[var(--fg-primary)]"
-                          : "hover:bg-[var(--bg-elevated)] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)]"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium truncate">{cmd.label}</p>
-                        <p className="text-[10px] text-[var(--fg-muted)] truncate">{cmd.desc}</p>
-                      </div>
-                      {isAssigned && (
-                        <span className="font-mono text-[9px] uppercase accent-text font-semibold shrink-0">
-                          ACTIVE
-                        </span>
+                    <div key={section} className="mb-2">
+                      <button
+                        type="button"
+                        aria-expanded={!isCollapsed}
+                        onClick={() =>
+                          setCollapsed((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(section)) next.delete(section);
+                            else next.add(section);
+                            return next;
+                          })
+                        }
+                        className="w-full flex items-center gap-2 py-2 text-[12px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] transition-colors duration-150"
+                      >
+                        <IconChevronDown
+                          className={`w-3.5 h-3.5 transition-transform duration-150 ${isCollapsed ? "-rotate-90" : ""}`}
+                        />
+                        {section}
+                      </button>
+                      {!isCollapsed && (
+                        <div>
+                          {items.map((cmd) => {
+                            const isAssigned = selectedBtn?.action === cmd.value;
+                            return (
+                              <button
+                                key={cmd.value}
+                                type="button"
+                                draggable
+                                aria-pressed={isAssigned}
+                                title="Drag onto a target, or select to assign to the target button"
+                                onDragStart={(e) => {
+                                  try {
+                                    e.dataTransfer.setData("text/plain", cmd.value);
+                                    e.dataTransfer.effectAllowed = "copy";
+                                  } catch {
+                                    /* some webviews block setData; state below carries the value */
+                                  }
+                                  setDragAction(cmd.value);
+                                }}
+                                onDragEnd={() => {
+                                  setDragAction(null);
+                                  setDropOver(null);
+                                }}
+                                onClick={() => selectedBtn && assignTo(selectedBtn.id, cmd.value)}
+                                className="ms-row"
+                              >
+                                <span className="text-[13px] font-medium text-[var(--fg-primary)] truncate">{cmd.label}</span>
+                                <span className="text-[12px] text-[var(--fg-muted)] truncate">{cmd.desc}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       )}
-                    </button>
+                    </div>
                   );
                 })}
               </div>
-            </div>
+            </section>
 
-            {/* Right Pure Black Stage with Crisp G HUB Callout Lines */}
             <div className="flex-1 flex flex-col items-center justify-center p-6 relative overflow-hidden">
-              <div
-                className="relative shrink-0 max-w-full"
-                style={{ width: STAGE_W, height: STAGE_H }}
-              >
+              <div className="relative shrink-0 max-w-full" style={{ width: STAGE_W, height: STAGE_H }}>
                 <div className="absolute inset-0 flex items-center justify-center">
                   {imgSrc && (
                     <img
@@ -970,12 +995,12 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
 
                 {stageGeo && (
                   <>
-                    {/* Leader lines drawn in real pixels so they land on the mapped buttons */}
                     <svg
                       width={STAGE_W}
                       height={STAGE_H}
                       viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}
                       className="absolute inset-0 pointer-events-none"
+                      aria-hidden
                     >
                       {callouts.map((c) => {
                         const mapping = config.buttons.find((b) => b.id === c.id);
@@ -986,11 +1011,14 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                         const uy = ly + 13;
                         const isSel = selectedBtnId === c.id;
                         const isDisabled = mapping.action === "disabled";
-                        const stroke = isSel
-                          ? "var(--accent)"
-                          : isDisabled
-                          ? "#E61919"
-                          : "rgba(244,244,246,0.4)";
+                        const stroke =
+                          dropOver === c.id
+                            ? "var(--accent)"
+                            : isSel
+                            ? "var(--accent)"
+                            : isDisabled
+                            ? "#E61919"
+                            : "rgba(244,244,246,0.4)";
                         let d: string;
                         if (c.side === "top") {
                           d = `M ${p.x} ${ly + 16} L ${p.x} ${p.y}`;
@@ -1023,8 +1051,15 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                       const isSel = selectedBtnId === c.id;
                       const isDisabled = mapping.action === "disabled";
                       const lx = c.side === "top" ? p.x : (c.labelX / 100) * STAGE_W;
+                      const over = dropOver === c.id ? "ms-drop-over" : "";
                       return (
                         <React.Fragment key={c.id}>
+                          <span
+                            aria-hidden
+                            style={{ left: p.x, top: p.y }}
+                            className={`ms-drop-zone ${over}`}
+                            {...dropProps(c.id)}
+                          />
                           <button
                             type="button"
                             onClick={() => setSelectedBtnId(c.id)}
@@ -1034,10 +1069,12 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                             }`}
                             aria-label={`Select ${mapping.label}`}
                             title={mapping.label}
+                            {...dropProps(c.id)}
                           />
                           <button
                             type="button"
                             onClick={() => setSelectedBtnId(c.id)}
+                            aria-label={`${mapping.label}: ${formatActionName(mapping.action, macros)}`}
                             style={{
                               left: lx,
                               top: `${c.labelY}%`,
@@ -1048,13 +1085,14 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                                   ? "translate(-100%, -50%)"
                                   : "translate(-50%, -50%)",
                             }}
-                            className={`absolute px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
+                            className={`ms-label-drop ${over} absolute px-2.5 py-1 rounded-lg text-[12px] font-medium whitespace-nowrap ${
                               isSel
                                 ? "bg-[var(--bg-elevated)] border accent-border text-[var(--fg-primary)]"
                                 : isDisabled
                                 ? "text-[#FF6B6B] hover:bg-[var(--bg-panel)]"
                                 : "text-[var(--fg-primary)] hover:bg-[var(--bg-panel)]"
                             }`}
+                            {...dropProps(c.id)}
                           >
                             {formatActionName(mapping.action, macros)}
                           </button>
@@ -1065,28 +1103,11 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                 )}
               </div>
 
-              {/* VIEW 1 / VIEW 2 Pill Toggle (G HUB Signature) */}
-              <div className="mt-2 flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setViewAngle("top")}
-                  className={`h-7 px-3.5 rounded-full font-mono text-[10px] font-semibold tracking-[0.06em] border transition-colors ${
-                    viewAngle === "top"
-                      ? "bg-[var(--fg-primary)] border-[var(--fg-primary)] text-[#060607]"
-                      : "bg-transparent border-[var(--border-strong)] text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-                  }`}
-                >
+              <div className="mt-2 flex items-center gap-2" role="group" aria-label="Mouse view">
+                <button type="button" className="ms-pill" aria-pressed={viewAngle === "top"} onClick={() => setViewAngle("top")}>
                   VIEW 1
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setViewAngle("side")}
-                  className={`h-7 px-3.5 rounded-full font-mono text-[10px] font-semibold tracking-[0.06em] border transition-colors ${
-                    viewAngle === "side"
-                      ? "bg-[var(--fg-primary)] border-[var(--fg-primary)] text-[#060607]"
-                      : "bg-transparent border-[var(--border-strong)] text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-                  }`}
-                >
+                <button type="button" className="ms-pill" aria-pressed={viewAngle === "side"} onClick={() => setViewAngle("side")}>
                   VIEW 2
                 </button>
               </div>
@@ -1094,23 +1115,17 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
           </div>
         )}
 
-        {/* LIGHTING VIEW — 1:1 G HUB LIGHTSYNC */}
+        {/* LIGHTING */}
         {tab === "lighting" && (
           <div className="flex-1 flex min-h-0 overflow-hidden">
-            <div className="w-[300px] shrink-0 border-r border-[var(--border-hairline)] bg-[var(--bg-panel)] p-5 space-y-6 overflow-y-auto">
+            <section aria-label="Lighting" className={panelCls}>
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-semibold uppercase tracking-[0.04em]">LIGHTSYNC</h2>
+                <h2 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--fg-primary)]">LIGHTSYNC</h2>
                 <button
                   type="button"
-                  onClick={() =>
-                    onRgbUpdate(
-                      !config.rgb_enabled,
-                      config.rgb_mode,
-                      config.rgb_color,
-                      config.rgb_brightness
-                    )
-                  }
-                  className={`h-7 px-3 rounded-full font-mono text-[10px] font-semibold border transition-colors ${
+                  aria-pressed={config.rgb_enabled}
+                  onClick={() => doRgb(!config.rgb_enabled, config.rgb_mode, config.rgb_color, config.rgb_brightness)}
+                  className={`h-8 px-4 rounded-full text-[11px] font-semibold tracking-[0.08em] border transition-colors duration-150 ${
                     config.rgb_enabled
                       ? "accent-bg accent-border"
                       : "bg-[var(--bg-root)] border-[var(--border-hairline)] text-[var(--fg-muted)]"
@@ -1120,162 +1135,141 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                 </button>
               </div>
 
-              <div className="space-y-2">
-                <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                  Effect
-                </p>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(["fixed", "breathing", "cycle", "off"] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() =>
-                        onRgbUpdate(m !== "off", m, config.rgb_color, config.rgb_brightness)
-                      }
-                      className={`h-8 rounded-lg font-mono text-[11px] uppercase border transition-colors ${
-                        config.rgb_mode === m
-                          ? "bg-[var(--fg-primary)] border-[var(--fg-primary)] text-[#060607] font-semibold"
-                          : "bg-[var(--bg-root)] border-[var(--border-hairline)] text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  ))}
-                </div>
+              <div role="tablist" aria-label="Lighting zones" className="flex gap-5">
+                <button type="button" role="tab" aria-selected className="ms-tab">
+                  PRIMARY
+                </button>
               </div>
 
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                    Color
-                  </p>
-                  <span className="font-mono text-[11px] text-[var(--fg-secondary)] uppercase">
-                    {config.rgb_color}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="color"
-                    value={config.rgb_color}
-                    onChange={(e) =>
-                      onRgbUpdate(true, config.rgb_mode, e.target.value, config.rgb_brightness)
-                    }
-                    className="w-9 h-9 rounded-lg bg-[var(--bg-root)] border border-[var(--border-hairline)] cursor-pointer p-0.5"
+              <div className="space-y-2">
+                <p className="ms-label">Effect</p>
+                <CustomSelect
+                  ariaLabel="Lighting effect"
+                  value={config.rgb_mode}
+                  options={EFFECT_OPTIONS}
+                  onChange={(m) => doRgb(m !== "off", m, config.rgb_color, config.rgb_brightness)}
+                />
+              </div>
+
+              <div className="space-y-3">
+                <p className="ms-label">Color</p>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    aria-expanded={colorOpen}
+                    aria-label={`Color ${config.rgb_color}. Select to change`}
+                    onClick={() => setColorOpen((v) => !v)}
+                    style={{ backgroundColor: config.rgb_color }}
+                    className="w-10 h-10 rounded-full border-2 border-[var(--border-strong)] hover:scale-105 active:scale-95 transition-transform duration-150"
                   />
-                  {SWATCHES.map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => onRgbUpdate(true, config.rgb_mode, c, config.rgb_brightness)}
-                      style={{ backgroundColor: c }}
-                      className="w-7 h-7 rounded-full border border-[#3A3A46] active:scale-95 transition-transform"
-                    />
-                  ))}
+                  <span className="font-mono text-[12px] tabular uppercase text-[var(--fg-secondary)]">{config.rgb_color}</span>
                 </div>
+                {colorOpen && (
+                  <div className="ms-field p-3 space-y-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {SWATCHES.map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-label={`Use color ${c}`}
+                          onClick={() => doRgb(true, config.rgb_mode, c, config.rgb_brightness)}
+                          style={{ backgroundColor: c }}
+                          className={`w-8 h-8 rounded-full border transition-transform duration-150 active:scale-95 ${
+                            config.rgb_color.toLowerCase() === c.toLowerCase()
+                              ? "border-[var(--fg-primary)] scale-110"
+                              : "border-[#3A3A46]"
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <label className="flex items-center justify-between gap-3 text-[12px] text-[var(--fg-secondary)]">
+                      Custom color
+                      <input
+                        type="color"
+                        value={config.rgb_color}
+                        onChange={(e) => doRgb(true, config.rgb_mode, e.target.value, config.rgb_brightness)}
+                        className="w-10 h-8 rounded-lg bg-[var(--bg-root)] border border-[var(--border-hairline)] cursor-pointer p-0.5"
+                      />
+                    </label>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2">
-                <div className="flex items-center justify-between font-mono text-[10px] uppercase text-[var(--fg-muted)] tabular">
-                  <span>Brightness</span>
+                <div className="flex items-center justify-between text-[12px] tabular">
+                  <span className="ms-label">Brightness</span>
                   <span className="text-[var(--fg-primary)]">{config.rgb_brightness}%</span>
                 </div>
                 <input
                   type="range"
+                  aria-label="Brightness"
                   min={10}
                   max={100}
                   step={5}
                   value={config.rgb_brightness}
-                  onChange={(e) =>
-                    onRgbUpdate(true, config.rgb_mode, config.rgb_color, Number(e.target.value))
-                  }
+                  onChange={(e) => doRgb(true, config.rgb_mode, config.rgb_color, Number(e.target.value))}
                   className="hw-slider"
                 />
               </div>
-            </div>
+            </section>
 
             <div className="flex-1 flex flex-col items-center justify-center p-8">
               <div className="relative flex items-center justify-center">
                 {config.rgb_enabled && (
                   <div
-                    className="absolute w-48 h-48 rounded-full blur-3xl opacity-25 pointer-events-none transition-colors duration-300"
-                    style={{ backgroundColor: config.rgb_color }}
+                    className="absolute w-56 h-56 rounded-full blur-3xl pointer-events-none transition-colors duration-300"
+                    style={{ backgroundColor: config.rgb_color, opacity: 0.08 + (config.rgb_brightness / 100) * 0.22 }}
                   />
                 )}
                 {imgSrc && (
-                  <img
-                    src={imgSrc}
-                    alt={device.name}
-                    draggable={false}
-                    className="relative h-[380px] w-auto object-contain"
-                  />
+                  <img src={imgSrc} alt={device.name} draggable={false} className="relative h-[380px] w-auto object-contain" />
                 )}
               </div>
             </div>
           </div>
         )}
 
-        {/* DEVICE SETTINGS & ONBOARD MEMORY VIEW — 1:1 G HUB SCREENSHOT 10 */}
+        {/* DEVICE SETTINGS AND ONBOARD MEMORY */}
         {tab === "settings" && (
-          <div className="flex-1 flex flex-col items-center justify-center p-10 overflow-y-auto">
-            <div className="w-full max-w-4xl space-y-12">
-              <div className="flex flex-col items-center text-center space-y-3">
-                <h2 className="text-3xl font-semibold uppercase tracking-[0.04em] text-[#6E6E7A]">
-                  {device.name}
-                </h2>
-                {imgSrc && (
-                  <img
-                    src={imgSrc}
-                    alt={device.name}
-                    draggable={false}
-                    className="h-44 w-auto object-contain"
-                  />
-                )}
-                <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-muted)]">
-                  PROTOCOL: {device.backend.toUpperCase()} · USB{" "}
-                  {device.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
-                  {device.product_id.toString(16).toUpperCase().padStart(4, "0")}
+          <div className="flex-1 overflow-y-auto p-10">
+            <div className="w-full max-w-4xl mx-auto space-y-10">
+              <div className="flex flex-col items-center text-center space-y-4">
+                <h2 className="text-[32px] font-semibold tracking-[-0.03em] text-[var(--fg-primary)]">{device.name}</h2>
+                {imgSrc && <img src={imgSrc} alt={device.name} draggable={false} className="h-44 w-auto object-contain" />}
+                <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-muted)] tabular">
+                  {device.backend} {"\u00B7"} USB {hex}
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-10 pt-4 border-t border-[var(--border-hairline)]">
-                <div className="space-y-4">
-                  <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                    Hardware Lighting &amp; Defaults
-                  </p>
-                  <label className="flex items-center gap-3 text-xs text-[var(--fg-primary)] cursor-pointer">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="ms-card p-6 space-y-4">
+                  <p className="ms-label">Lighting</p>
+                  <label className="flex items-center gap-3 text-[13px] text-[var(--fg-primary)] cursor-pointer">
                     <input
                       type="checkbox"
                       checked={config.rgb_enabled}
-                      onChange={() =>
-                        onRgbUpdate(
-                          !config.rgb_enabled,
-                          config.rgb_mode,
-                          config.rgb_color,
-                          config.rgb_brightness
-                        )
-                      }
+                      onChange={() => doRgb(!config.rgb_enabled, config.rgb_mode, config.rgb_color, config.rgb_brightness)}
                       className="accent-[var(--accent)] w-4 h-4"
                     />
-                    <span>DPI &amp; Logo Lighting Always On</span>
+                    <span>Lighting on</span>
                   </label>
                   <button
                     type="button"
-                    onClick={onFactoryReset}
-                    className="font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-muted)] hover:text-[var(--fg-primary)] pt-2 block"
+                    onClick={() => doReset()}
+                    className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--fg-muted)] hover:text-[var(--fg-primary)] transition-colors duration-150 pt-2 block"
                   >
-                    Restore All Profile Slots To Default
+                    Restore all profile slots to default
                   </button>
                 </div>
 
-                <div className="space-y-4">
+                <div className="ms-card p-6 space-y-4">
                   <div className="flex items-center justify-between">
-                    <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[var(--fg-muted)]">
-                      On-Board Memory Mode
-                    </p>
+                    <p className="ms-label">On-board memory mode</p>
                     <button
                       type="button"
-                      onClick={() => onOnboardToggle(!config.onboard_mode, config.onboard_slot)}
-                      className={`h-7 px-4 rounded-full font-mono text-[10px] font-semibold border transition-colors ${
+                      aria-pressed={config.onboard_mode}
+                      onClick={() => doOnboard(!config.onboard_mode, config.onboard_slot)}
+                      className={`h-8 px-4 rounded-full text-[11px] font-semibold tracking-[0.08em] border transition-colors duration-150 ${
                         config.onboard_mode
                           ? "accent-bg accent-border"
                           : "bg-transparent border-[var(--border-strong)] text-[var(--fg-secondary)]"
@@ -1284,37 +1278,149 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                       {config.onboard_mode ? "ON" : "OFF"}
                     </button>
                   </div>
-
-                  <div className="space-y-2">
+                  <div className="space-y-1" role="radiogroup" aria-label="Onboard memory slot">
                     {[1, 2, 3, 4, 5].map((slot) => {
                       const active = config.onboard_mode && config.onboard_slot === slot;
                       return (
                         <button
                           key={slot}
                           type="button"
-                          onClick={() => onOnboardToggle(true, slot)}
-                          className={`w-full py-1.5 px-3 rounded-lg flex items-center justify-between font-mono text-xs transition-colors ${
+                          role="radio"
+                          aria-checked={active}
+                          onClick={() => doOnboard(true, slot)}
+                          className={`w-full py-2 px-3 rounded-lg flex items-center justify-between text-[13px] transition-colors duration-150 ${
                             active
-                              ? "bg-[var(--bg-panel)] text-[var(--fg-primary)]"
-                              : "text-[var(--fg-muted)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-panel)]/50"
+                              ? "bg-[var(--bg-elevated)] text-[var(--fg-primary)]"
+                              : "text-[var(--fg-muted)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-elevated)]"
                           }`}
                         >
-                          <span className="flex items-center gap-2.5">
-                            <span
-                              className={`w-2.5 h-2.5 rounded-full border ${
-                                active ? "accent-bg accent-border" : "border-[#4A4A56]"
-                              }`}
-                            />
-                            SLOT {slot}
+                          <span className="flex items-center gap-3">
+                            <span className="ms-radio" />
+                            Slot {slot}
                           </span>
-                          <span className={active ? "accent-text font-semibold" : "text-[var(--fg-muted)]"}>
-                            PROFILE {slot}
-                          </span>
+                          <span className={`tabular ${active ? "accent-text font-semibold" : ""}`}>Profile {slot}</span>
                         </button>
                       );
                     })}
                   </div>
                 </div>
+              </div>
+
+              {/* Sensor tuning */}
+              <div className="ms-card p-6 space-y-6">
+                <p className="ms-label">Sensor tuning</p>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-6">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[13px] text-[var(--fg-secondary)]">Lift-off distance</span>
+                    <div className="flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-root)] p-0.5" role="radiogroup" aria-label="Lift-off distance">
+                      {[1, 2].map((mm) => (
+                        <button
+                          key={mm}
+                          type="button"
+                          role="radio"
+                          aria-checked={(config.lod_mm ?? 1) === mm}
+                          onClick={() => doTuning({ lod_mm: mm })}
+                          className={`h-7 px-3 rounded-md font-mono text-[11px] tabular transition-colors duration-150 ${
+                            (config.lod_mm ?? 1) === mm
+                              ? "bg-[var(--fg-primary)] text-[#060607] font-semibold"
+                              : "text-[var(--fg-muted)] hover:text-[var(--fg-primary)]"
+                          }`}
+                        >
+                          {mm}mm
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[13px]">
+                      <span className="text-[var(--fg-secondary)]">Click debounce</span>
+                      <span className="font-mono text-[12px] tabular text-[var(--fg-primary)]">
+                        {draftDebounce ?? config.debounce_ms ?? 4} ms
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="Click debounce"
+                      min={0}
+                      max={16}
+                      step={1}
+                      value={draftDebounce ?? config.debounce_ms ?? 4}
+                      onChange={(e) => setDraftDebounce(Number(e.target.value))}
+                      onPointerUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftDebounce(null);
+                        doTuning({ debounce_ms: v });
+                      }}
+                      onKeyUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftDebounce(null);
+                        doTuning({ debounce_ms: v });
+                      }}
+                      className="hw-slider"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      ["motion_sync", "Motion sync", config.motion_sync ?? false],
+                      ["angle_snapping", "Angle snapping", config.angle_snapping ?? false],
+                      ["ripple_control", "Ripple control", config.ripple_control ?? false],
+                    ] as const
+                  ).map(([k, label, on]) => (
+                    <button key={k} type="button" aria-pressed={on} onClick={() => doTuning({ [k]: !on })} className={toggleCls}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {osMouse?.supported && (
+                  <div className="space-y-3 pt-4 border-t border-[var(--border-hairline)]">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[13px] text-[var(--fg-secondary)]">OS pointer acceleration</span>
+                      <button
+                        type="button"
+                        aria-pressed={osMouse.enhance_pointer_precision}
+                        onClick={() => doOsMouse(!osMouse.enhance_pointer_precision, osMouse.pointer_speed)}
+                        className={`h-7 px-3 rounded-lg font-mono text-[11px] font-semibold border transition-colors duration-150 ${
+                          osMouse.enhance_pointer_precision
+                            ? "accent-border bg-[var(--accent-soft)] text-[var(--fg-primary)]"
+                            : "border-[#10B981]/50 bg-[#0B1914] text-[#10B981]"
+                        }`}
+                      >
+                        {osMouse.enhance_pointer_precision ? "ON" : "RAW 1:1"}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between font-mono text-[11px] text-[var(--fg-muted)] tabular">
+                      <span>OS speed</span>
+                      <span>
+                        {draftOsSpeed ?? osMouse.pointer_speed}/20 {(draftOsSpeed ?? osMouse.pointer_speed) === 10 ? "(6/11)" : ""}
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      aria-label="OS pointer speed"
+                      min={1}
+                      max={20}
+                      step={1}
+                      value={draftOsSpeed ?? osMouse.pointer_speed}
+                      onChange={(e) => setDraftOsSpeed(Number(e.target.value))}
+                      onPointerUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftOsSpeed(null);
+                        doOsMouse(osMouse.enhance_pointer_precision, v);
+                      }}
+                      onKeyUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftOsSpeed(null);
+                        doOsMouse(osMouse.enhance_pointer_precision, v);
+                      }}
+                      className="hw-slider"
+                    />
+                  </div>
+                )}
               </div>
             </div>
           </div>

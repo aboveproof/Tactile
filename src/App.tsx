@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   applyDpiConfig,
@@ -133,6 +133,16 @@ const POLLING_RATES = [125, 250, 500, 1000];
 const PRO_POLLING_RATES = [125, 250, 500, 1000, 2000, 4000, 8000];
 const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
 
+type SettingsSec = "general" | "hardware" | "shortcuts" | "updates" | "cloud" | "data";
+const SETTINGS_SECTIONS: readonly (readonly [SettingsSec, string])[] = [
+  ["general", "General"],
+  ["hardware", "Hardware"],
+  ["shortcuts", "Hotkeys"],
+  ["updates", "Updates"],
+  ["cloud", "Cloud Sync"],
+  ["data", "Data and Backends"],
+];
+
 export default function App() {
   const [nav, setNav] = useState<NavTab>("devices");
   const [devices, setDevices] = useState<DeviceSummary[]>([]);
@@ -144,6 +154,7 @@ export default function App() {
   const [activeProfileId, setActiveProfileId] = useState<string>("desktop-default");
   const [macros, setMacros] = useState<MacroRecord[]>([]);
   const [gistToken, setGistToken] = useState<string>("");
+  const [settingsSec, setSettingsSec] = useState<SettingsSec>("general");
   const [gistId, setGistId] = useState<string>("");
   const [syncingGist, setSyncingGist] = useState(false);
   const [openRgbColor, setOpenRgbColorState] = useState<string>("#E61919");
@@ -1289,11 +1300,11 @@ export default function App() {
                     }}
                     onClick={() => void openDevice(dev)}
                     data-tilt
-                    className="device-card group border border-[#222226] hover:border-[#3E3E48] rounded-2xl p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
+                    className="device-card group min-h-[400px] border border-[#222226] hover:border-[#3E3E48] rounded-2xl p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
                   >
                     <div className="flex items-start justify-between gap-2 border-b border-[#222226] pb-3">
                       <div className="min-w-0">
-                        <h2 className="text-base font-semibold tracking-[-0.01em] uppercase truncate">
+                        <h2 className="text-xl font-semibold tracking-[-0.02em] truncate">
                           {dev.name}
                         </h2>
                         <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#8C8C96] mt-1 tabular">
@@ -2193,7 +2204,7 @@ export default function App() {
 
         {/* SYSTEM & UNIVERSAL SETTINGS */}
         {nav === "system" && (
-          <div className="max-w-4xl w-full mx-auto p-8 space-y-6">
+          <div className="max-w-6xl w-full mx-auto p-8 space-y-6">
             <div className="flex items-end justify-between border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96]">
@@ -2226,7 +2237,30 @@ export default function App() {
                 </label>
               </div>
             </div>
+            <div className="grid grid-cols-1 md:grid-cols-[210px_minmax(0,1fr)] gap-6 items-start">
+              <nav aria-label="Settings sections" className="md:sticky md:top-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-panel)] p-2 flex md:flex-col gap-1 overflow-x-auto">
+                {SETTINGS_SECTIONS.map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setSettingsSec(id)}
+                    aria-current={settingsSec === id ? "page" : undefined}
+                    className={`h-10 px-3 rounded-xl text-left text-sm font-medium whitespace-nowrap transition-colors ${
+                      settingsSec === id
+                        ? "bg-[var(--bg-elevated)] text-[var(--fg-primary)] shadow-[inset_2px_0_0_var(--accent)]"
+                        : "text-[var(--fg-muted)] hover:text-[var(--fg-primary)] hover:bg-[var(--bg-elevated)]/60"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                <p className="hidden md:block mt-auto px-3 pt-3 text-[11px] leading-snug text-[var(--fg-muted)] border-t border-[var(--border-hairline)]">
+                  Settings apply immediately and stay on this computer.
+                </p>
+              </nav>
+              <div key={settingsSec} className="space-y-6 min-w-0 animate-view-in">
 
+            {settingsSec === "general" && (<>
             {/* Appearance: Primary & Secondary Theme */}
             <div className="bg-[var(--bg-panel)] border border-[var(--border-hairline)] rounded-xl overflow-hidden">
               <div className="px-4 py-2.5 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] font-mono text-[11px] uppercase tracking-[0.08em] text-[var(--fg-muted)]">
@@ -2277,7 +2311,9 @@ export default function App() {
                 })}
               </div>
             </div>
+            </>)}
 
+            {settingsSec === "updates" && (<>
             {/* Version & Updater */}
             <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
               <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
@@ -2381,7 +2417,9 @@ export default function App() {
                 </button>
               </div>
             </div>
+            </>)}
 
+            {settingsSec === "general" && (<>
             {/* Startup & Tray */}
             <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
               <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
@@ -2464,7 +2502,9 @@ export default function App() {
                 </button>
               </div>
             </div>
+            </>)}
 
+            {settingsSec === "hardware" && (<>
             {/* Hardware Defaults */}
             <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
               <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
@@ -2573,7 +2613,9 @@ export default function App() {
                 </div>
               </div>
             </div>
+            </>)}
 
+            {settingsSec === "cloud" && (<>
             {/* Cloud Profile Sync (Private GitHub Gist) */}
             <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
               <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
@@ -2654,7 +2696,9 @@ export default function App() {
                 </div>
               </div>
             </div>
+            </>)}
 
+            {settingsSec === "data" && (<>
             {/* Runtime Backends & Local AppData Storage */}
             <dl className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226] font-mono text-xs">
               <div className="p-4 flex flex-wrap items-center justify-between gap-3">
@@ -2705,7 +2749,9 @@ export default function App() {
                 </dd>
               </div>
             </dl>
+            </>)}
 
+            {settingsSec === "shortcuts" && (<>
             {globalHotkeys.length > 0 && (
               <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden">
                 <div className="px-4 py-2.5 bg-[#0E0E10] border-b border-[#222226] flex items-center justify-between">
@@ -2731,6 +2777,10 @@ export default function App() {
                 </div>
               </div>
             )}
+            {globalHotkeys.length === 0 && (<p className="text-sm text-[var(--fg-muted)]">No global hotkeys are registered on this system.</p>)}
+            </>)}
+            </div>
+            </div>
           </div>
         )}
       </main>

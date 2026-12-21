@@ -1,0 +1,154 @@
+/* Mouse Studio: G HUB style structure on Tactile theme tokens */
+.ms-card {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+}
+
+.ms-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+
+.ms-tab {
+  position: relative;
+  padding: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--fg-muted);
+  border-bottom: 2px solid transparent;
+  transition: color 160ms ease, border-color 160ms ease;
+}
+.ms-tab:hover { color: var(--fg-primary); }
+.ms-tab[aria-selected="true"] {
+  color: var(--fg-primary);
+  border-bottom-color: var(--accent);
+}
+
+.ms-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 8px;
+  text-align: left;
+  border-bottom: 1px solid var(--border-hairline);
+  cursor: grab;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.ms-row:last-child { border-bottom-color: transparent; }
+.ms-row:hover { background: var(--bg-elevated); }
+.ms-row:active { cursor: grabbing; }
+.ms-row[aria-pressed="true"] { background: var(--accent-soft); }
+.ms-row[aria-disabled="true"] { cursor: default; opacity: 0.6; }
+
+.ms-drop-zone {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  border: 1px dashed transparent;
+  pointer-events: none;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+.ms-dragging .ms-drop-zone {
+  pointer-events: auto;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ms-dragging .ms-drop-zone.ms-drop-over {
+  background: var(--accent);
+  transform: translate(-50%, -50%) scale(1.15);
+}
+
+.ms-label-drop {
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+.ms-dragging .ms-label-drop { border: 1px dashed var(--accent); }
+.ms-dragging .ms-label-drop.ms-drop-over {
+  background: var(--accent-soft);
+  border-style: solid;
+}
+
+.ms-pill {
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  border: 1px solid var(--border-strong);
+  color: var(--fg-muted);
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.ms-pill:hover { color: var(--fg-primary); }
+.ms-pill[aria-pressed="true"] {
+  background: #fff;
+  border-color: #fff;
+  color: #060607;
+}
+
+.ms-radio {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  border: 2px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 150ms ease;
+}
+.ms-radio::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--fg-primary);
+  transform: scale(0);
+  transition: transform 150ms ease;
+}
+[aria-checked="true"] > .ms-radio { border-color: var(--fg-primary); }
+[aria-checked="true"] > .ms-radio::after { transform: scale(1); }
+
+.ms-field {
+  background: var(--bg-root);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  transition: border-color 150ms ease;
+}
+.ms-field:hover { border-color: var(--border-strong); }
+.ms-field:focus-visible,
+.ms-field:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.ms-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-panel);
+  color: var(--fg-secondary);
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 150ms ease;
+}
+.ms-btn:hover { border-color: var(--fg-primary); color: var(--fg-primary); }
+.ms-btn:active { transform: scale(0.98); }
+
+.ms-toggle[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--fg-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ms-row, .ms-drop-zone, .ms-tab, .ms-pill, .ms-radio, .ms-radio::after, .ms-btn { transition: none; }
+}

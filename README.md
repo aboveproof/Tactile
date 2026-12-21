@@ -18,7 +18,7 @@
 
 <p>
   <a href="https://github.com/aboveproof/Tactile/releases/latest">
-    <img src="https://img.shields.io/badge/Download_v0.4.3_(Beta)-Windows_.exe_%7C_Linux_.AppImage_%7C_macOS_.dmg-E61919?style=for-the-badge" alt="Download Tactile" />
+    <img src="https://img.shields.io/badge/Download_v0.4.4_(Beta)-Windows_.exe_%7C_Linux_.AppImage_%7C_macOS_.dmg-E61919?style=for-the-badge" alt="Download Tactile" />
   </a>
 </p>
 
@@ -67,17 +67,17 @@ GitHub Actions builds Windows, Linux, and macOS installers in parallel on every 
   <tbody>
     <tr>
       <td><strong>Windows x64</strong></td>
-      <td><code>Tactile_0.4.3_x64-setup.exe</code></td>
+      <td><code>Tactile_0.4.4_x64-setup.exe</code></td>
       <td>Run the NSIS setup. Close Logitech G HUB or Corsair iCUE if you want Tactile to hold exclusive HID write handles.</td>
     </tr>
     <tr>
       <td><strong>Linux x64</strong></td>
-      <td><code>Tactile_0.4.3_amd64.AppImage</code>, <code>.deb</code></td>
+      <td><code>Tactile_0.4.4_amd64.AppImage</code>, <code>.deb</code></td>
       <td>Copy <a href="linux/99-tactile.rules"><code>linux/99-tactile.rules</code></a> to <code>/etc/udev/rules.d/</code> once for non-root USB access.</td>
     </tr>
     <tr>
       <td><strong>macOS</strong></td>
-      <td><code>Tactile_0.4.3_*.dmg</code></td>
+      <td><code>Tactile_0.4.4_*.dmg</code></td>
       <td>Mount the DMG and drag <code>Tactile.app</code> into Applications.</td>
     </tr>
   </tbody>
