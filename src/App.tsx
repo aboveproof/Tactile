@@ -156,10 +156,13 @@ export default function App() {
     ]);
     const mergedDevices: DeviceSummary[] = [...devs];
 
-    // Discover connected UVC webcams / capture devices with real OS friendly names
+    // Discover connected UVC webcams / capture devices with real OS friendly names (1.2s timeout guard)
     if (typeof navigator !== "undefined" && navigator.mediaDevices?.enumerateDevices) {
       try {
-        const mediaList = await navigator.mediaDevices.enumerateDevices();
+        const mediaList = await Promise.race([
+          navigator.mediaDevices.enumerateDevices(),
+          new Promise<MediaDeviceInfo[]>((resolve) => window.setTimeout(() => resolve([]), 1200)),
+        ]);
         const cams = mediaList.filter((d) => d.kind === "videoinput");
         cams.forEach((cam, idx) => {
           const label = cam.label?.trim() || osCams[idx] || `USB Camera ${idx + 1}`;

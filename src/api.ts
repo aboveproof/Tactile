@@ -414,8 +414,8 @@ let mockHeadset: HeadsetConfig = {
 export async function checkUpdates(): Promise<UpdateInfo> {
   if (isTauri) return invoke<UpdateInfo>("check_updates");
   return {
-    current_version: "0.1.0",
-    latest_version: "0.1.0",
+    current_version: "0.2.0",
+    latest_version: "0.2.0",
     update_available: false,
     release_url: "https://github.com/aboveproof/Tactile/releases/latest",
     download_url: null,
