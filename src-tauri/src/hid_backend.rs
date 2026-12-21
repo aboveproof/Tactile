@@ -22,6 +22,32 @@ const KNOWN_VENDORS: &[(u16, &str)] = &[
     (0x3554, "Lamzu"),
     (0x3057, "Zowie"),
     (0x2516, "Cooler Master"),
+    (0x0FD9, "Elgato"),
+    (0xB58E, "Blue Microphones"),
+    (0x14ED, "Shure"),
+    (0x1235, "Focusrite"),
+    (0x0909, "Audio-Technica"),
+    (0x19F7, "Rode"),
+    (0x054C, "Sony"),
+    (0x045E, "Microsoft"),
+    (0x057E, "Nintendo"),
+    (0x2DC8, "8BitDo"),
+    (0x28DE, "Valve"),
+    (0x05AC, "Apple"),
+    (0x413C, "Dell"),
+    (0x17EF, "Lenovo"),
+    (0x291A, "Anker"),
+    (0x2E1A, "Insta360"),
+    (0x3564, "OBSBOT"),
+    (0x1E71, "NZXT"),
+    (0x04D9, "Ducky"),
+    (0x19F5, "NuPhy"),
+    (0x3151, "Epomaker"),
+    (0x320F, "Akko"),
+    (0x3142, "Fifine"),
+    (0x1395, "Sennheiser"),
+    (0x10F5, "Turtle Beach"),
+    (0x9886, "Astro"),
 ];
 
 // HID++ 2.0 report IDs
@@ -149,10 +175,15 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
         for info in api.device_list() {
             let vid = info.vendor_id();
             let pid = info.product_id();
-            let Some(&(_, vendor_name)) = KNOWN_VENDORS.iter().find(|&&(v, _)| v == vid) else {
-                continue;
-            };
+            let known_vendor = KNOWN_VENDORS.iter().find(|&&(v, _)| v == vid).map(|&(_, n)| n);
             let is_hidpp_page = info.usage_page() >= 0xFF00;
+            let is_generic_input = info.usage_page() == 0x0001
+                && matches!(info.usage(), 0x0002 | 0x0004 | 0x0005 | 0x0006);
+
+            // Allow known vendors OR any generic USB mouse/keyboard/gamepad that has a real product name
+            if known_vendor.is_none() && !is_generic_input {
+                continue;
+            }
             let known = if vid == LOGITECH_VID {
                 known_logitech_device(pid)
             } else {
@@ -165,10 +196,19 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 continue;
             }
             let prod_raw = info.product_string().unwrap_or("").trim().to_string();
-            // Filter generic unnamed sub-interfaces BEFORE marking (vid, pid) as seen
+            // Filter generic/virtual/system sub-interfaces BEFORE marking (vid, pid) as seen
             if vid != LOGITECH_VID {
                 let low = prod_raw.to_lowercase();
-                if low.is_empty() || low == "hid interface" || low == "usb input device" {
+                if low.is_empty()
+                    || low == "hid interface"
+                    || low == "usb input device"
+                    || low.contains("hid-compliant")
+                    || low.contains("virtual")
+                    || low.contains("converted portable")
+                    || low.contains("touchpad")
+                    || low.contains("i2c")
+                    || low.contains("acpi")
+                {
                     continue;
                 }
             }
@@ -177,12 +217,54 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
             }
             seen_keys.push((vid, pid));
 
+            let vendor_name = known_vendor
+                .or_else(|| {
+                    info.manufacturer_string()
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                })
+                .unwrap_or("USB Peripheral");
+
             let (name, kind, wireless) = match known {
                 Some((n, k, w)) => (n.to_string(), k.to_string(), w),
                 None => {
                     let prod = prod_raw;
                     let lower = prod.to_lowercase();
-                    let guessed_kind = if lower.contains("keyboard")
+                    let guessed_kind = if info.usage_page() == 0x0001
+                        && matches!(info.usage(), 0x0004 | 0x0005)
+                        || lower.contains("controller")
+                        || lower.contains("gamepad")
+                        || lower.contains("dualsense")
+                        || lower.contains("dualshock")
+                        || lower.contains("xbox")
+                        || lower.contains("8bitdo")
+                        || lower.contains("wolverine")
+                    {
+                        "gamepad"
+                    } else if lower.contains("webcam")
+                        || lower.contains("camera")
+                        || lower.contains("brio")
+                        || lower.contains("c920")
+                        || lower.contains("c922")
+                        || lower.contains("facecam")
+                        || lower.contains("streamcam")
+                        || lower.contains("kiyo")
+                    {
+                        "camera"
+                    } else if lower.contains("microphone")
+                        || lower.contains("yeti")
+                        || lower.contains("quadcast")
+                        || lower.contains("seiren")
+                        || lower.contains("wave:")
+                        || lower.contains("wave ")
+                        || lower.contains("shure")
+                        || lower.contains("fifine")
+                        || lower.contains("scarlett")
+                        || lower.contains("podmic")
+                    {
+                        "microphone"
+                    } else if info.usage_page() == 0x0001 && info.usage() == 0x0006
+                        || lower.contains("keyboard")
                         || lower.contains("wooting")
                         || lower.contains("keychron")
                         || lower.contains("huntsman")
@@ -191,6 +273,10 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                         || lower.contains("k70")
                         || lower.contains("k100")
                         || lower.contains("alloy")
+                        || lower.contains("ducky")
+                        || lower.contains("nuphy")
+                        || lower.contains("epomaker")
+                        || lower.contains("mx keys")
                     {
                         "keyboard"
                     } else if lower.contains("headset")
@@ -204,6 +290,7 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                         || lower.contains("barracuda")
                         || lower.contains("hs80")
                         || lower.contains("hs70")
+                        || lower.contains("astro")
                     {
                         "headset"
                     } else {
@@ -242,6 +329,8 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 crate::corsair_headset::read_corsair_void_battery(pid)
                     .ok()
                     .and_then(|t| t.battery_percent)
+            } else if vid == crate::razer_hid::RAZER_VID && wireless {
+                crate::razer_hid::read_razer_battery(pid).ok()
             } else {
                 None
             };
@@ -250,8 +339,12 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 "hid++"
             } else if vid == crate::corsair_headset::CORSAIR_VID && kind == "headset" {
                 "corsair-hid"
+            } else if vid == crate::razer_hid::RAZER_VID {
+                "openrazer-hid"
+            } else if vid == crate::steelseries_hid::STEELSERIES_VID {
+                "rivalcfg-hid"
             } else {
-                "hid-generic"
+                "usb-hid"
             };
 
             found.push(DeviceSummary {

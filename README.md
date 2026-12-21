@@ -65,8 +65,13 @@ Tactile talks to hardware over USB HID, TCP, and Linux daemons. This table lists
 | Area | Status |
 | :--- | :--- |
 | Logitech mice: DPI, polling rate, button disable and remap, onboard mode, RGB | Live over HID++ 2.0. Tested on a G502 HERO. |
+| Razer mice: DPI, polling rate, static Chroma RGB, wireless battery | Live over native OpenRazer 90-byte USB HID on Windows, Linux, and macOS. |
+| SteelSeries mice: DPI, polling rate, static RGB | Live over native Rivalcfg USB HID on Windows, Linux, and macOS. |
 | Corsair Void Elite Wireless headset: battery %, charging state, mic boom state, sidetone, earcup LEDs, voice prompts | Live over Corsair USB HID (`1B1C:0A50`/`0A51`). Tested on a Void Elite Wireless. |
-| Razer, SteelSeries, Glorious, Corsair, ASUS ROG, Roccat mice | Live DPI, polling rate, and LED writes on Linux through `libratbag` (`ratbagctl`). Detected and profile-saved on Windows and macOS. |
+| Glorious, Corsair, ASUS ROG, Roccat, and other mice | Live DPI, polling rate, and LED writes on Linux through `libratbag` (`ratbagctl`). Detected and profile-saved on Windows and macOS. |
+| Webcams and capture devices (no vendor software needed) | Live UVC video preview, resolution switcher, brightness, contrast, saturation, zoom, mirror/flip, framing grid, and PNG snapshot. |
+| Keyboards (gaming, custom QMK/VIA, and office USB) | Live visual key-switch and NKRO rollover tester plus OpenRGB lighting sync. |
+| Controllers and gamepads (Xbox, DualSense, Switch Pro, 8BitDo, generic) | Live dual-stick drift and circularity radar, adjustable deadzone ring, trigger pressure meters, 16-button matrix, and dual-rumble motor test. |
 | OpenRGB bridge | Live controller discovery, per-device color control, and full-rig color sync over the OpenRGB TCP SDK. |
 | Game and app auto-profile switching | Live on Windows (Win32 foreground process) and Linux (Hyprland and X11). Matches `Process Match` in Profiles. |
 | Macro recorder and sequencer | Live keystroke capture with millisecond delays, playback modes (`once`, `repeat`, `toggle`), and mouse button bindings. |

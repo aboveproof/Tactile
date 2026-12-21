@@ -33,9 +33,12 @@ import {
   windowMinimize,
   windowToggleMaximize,
 } from "./api";
+import { CameraView } from "./components/CameraView";
+import { ControllerView } from "./components/ControllerView";
 import { CustomSelect } from "./components/CustomSelect";
 import { HardwareStage } from "./components/HardwareStage";
 import { HeadsetView } from "./components/HeadsetView";
+import { KeyboardView } from "./components/KeyboardView";
 import { MacrosView } from "./components/MacrosView";
 import { NumberStepper } from "./components/NumberStepper";
 import { ToolsView } from "./components/ToolsView";
@@ -138,7 +141,72 @@ export default function App() {
       getMacros(),
       getCloudGistId(),
     ]);
-    setDevices(devs);
+    const mergedDevices: DeviceSummary[] = [...devs];
+
+    // Discover connected UVC webcams / capture devices (works even with no vendor software)
+    if (typeof navigator !== "undefined" && navigator.mediaDevices?.enumerateDevices) {
+      try {
+        const mediaList = await navigator.mediaDevices.enumerateDevices();
+        const cams = mediaList.filter((d) => d.kind === "videoinput");
+        cams.forEach((cam, idx) => {
+          const label = cam.label?.trim() || `USB Camera ${idx + 1}`;
+          if (!mergedDevices.some((d) => d.kind === "camera" && d.name.toLowerCase() === label.toLowerCase())) {
+            mergedDevices.push({
+              id: `camera-${cam.deviceId || idx}`,
+              name: label,
+              vendor: "UVC",
+              product_id: 0,
+              vendor_id: 0,
+              kind: "camera",
+              backend: "uvc",
+              connected: true,
+              wireless: false,
+              battery_percent: null,
+              onboard_mode: false,
+              active_dpi: 0,
+              polling_rate: 0,
+              rgb_enabled: false,
+              rgb_color: "#FFFFFF",
+            });
+          }
+        });
+      } catch {
+        // Ignore if WebView denies media enumeration
+      }
+    }
+
+    // Discover connected Gamepads / Controllers (Xbox, DualSense, Switch Pro, 8BitDo, generic)
+    if (typeof navigator !== "undefined" && typeof navigator.getGamepads === "function") {
+      try {
+        const pads = navigator.getGamepads();
+        for (const pad of pads) {
+          if (!pad || !pad.connected) continue;
+          if (!mergedDevices.some((d) => d.kind === "gamepad" && d.name === pad.id)) {
+            mergedDevices.push({
+              id: `gamepad-${pad.index}`,
+              name: pad.id || `Controller ${pad.index + 1}`,
+              vendor: "HID Gamepad",
+              product_id: 0,
+              vendor_id: 0,
+              kind: "gamepad",
+              backend: "gamepad-api",
+              connected: true,
+              wireless: pad.id.toLowerCase().includes("wireless") || pad.id.toLowerCase().includes("bluetooth"),
+              battery_percent: null,
+              onboard_mode: false,
+              active_dpi: 0,
+              polling_rate: 0,
+              rgb_enabled: false,
+              rgb_color: "#FFFFFF",
+            });
+          }
+        }
+      } catch {
+        // Ignore gamepad enumeration error
+      }
+    }
+
+    setDevices(mergedDevices);
     setActiveProfileId(actId);
     setProfiles(profs);
     setBackends(sys);
@@ -661,12 +729,21 @@ export default function App() {
 
                     <div className="flex items-center justify-between pt-3 border-t border-[#222226]">
                       <div className="font-mono text-xs text-[#9A9AA6] tabular">
-                        {dev.kind === "headset" ? (
+                        {dev.kind === "headset" || dev.kind === "microphone" ? (
                           <span>
                             <span className="text-[#F2F2F5] font-semibold">
-                              {dev.battery_percent != null ? `${dev.battery_percent}%` : "AUDIO"}
+                              {dev.battery_percent != null ? `${dev.battery_percent}%` : dev.kind === "microphone" ? "MIC" : "AUDIO"}
                             </span>{" "}
                             · {dev.wireless ? "WIRELESS" : "USB"}
+                          </span>
+                        ) : dev.kind === "camera" ? (
+                          <span>
+                            <span className="text-[#F2F2F5] font-semibold">CAMERA</span> · UVC LIVE
+                          </span>
+                        ) : dev.kind === "gamepad" ? (
+                          <span>
+                            <span className="text-[#F2F2F5] font-semibold">GAMEPAD</span> ·{" "}
+                            {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : dev.kind === "keyboard" ? (
                           <span>
@@ -723,17 +800,49 @@ export default function App() {
           </div>
         )}
 
-        {/* HEADSET EDITOR */}
-        {nav === "devices" && selectedDevice && selectedDevice.kind === "headset" && (
-          <HeadsetView
+        {/* HEADSET / MICROPHONE EDITOR */}
+        {nav === "devices" &&
+          selectedDevice &&
+          (selectedDevice.kind === "headset" || selectedDevice.kind === "microphone") && (
+            <HeadsetView
+              device={selectedDevice}
+              onBack={() => setSelectedDevice(null)}
+              notify={notify}
+            />
+          )}
+
+        {/* CAMERA STUDIO */}
+        {nav === "devices" && selectedDevice && selectedDevice.kind === "camera" && (
+          <CameraView
             device={selectedDevice}
             onBack={() => setSelectedDevice(null)}
             notify={notify}
           />
         )}
 
-        {/* DEVICE EDITOR */}
-        {nav === "devices" && selectedDevice && selectedDevice.kind !== "headset" && config && (
+        {/* KEYBOARD STUDIO */}
+        {nav === "devices" && selectedDevice && selectedDevice.kind === "keyboard" && (
+          <KeyboardView
+            device={selectedDevice}
+            onBack={() => setSelectedDevice(null)}
+            notify={notify}
+          />
+        )}
+
+        {/* CONTROLLER / GAMEPAD STUDIO */}
+        {nav === "devices" && selectedDevice && selectedDevice.kind === "gamepad" && (
+          <ControllerView
+            device={selectedDevice}
+            onBack={() => setSelectedDevice(null)}
+            notify={notify}
+          />
+        )}
+
+        {/* DEVICE EDITOR (MICE) */}
+        {nav === "devices" &&
+          selectedDevice &&
+          selectedDevice.kind === "mouse" &&
+          config && (
           <div className="max-w-6xl mx-auto p-8">
             {/* Device Header Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222226] pb-4 mb-6">

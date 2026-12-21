@@ -4,6 +4,8 @@ mod hid_backend;
 mod linux_backends;
 mod openrgb;
 mod profiles;
+mod razer_hid;
+mod steelseries_hid;
 mod updater;
 mod window_watcher;
 
@@ -25,6 +27,10 @@ use openrgb::{probe_openrgb, set_openrgb_color, validate_openrgb_target, OpenRgb
 use profiles::{
     load_store, save_store, AppSettings, AppStore, HeadsetConfig, MacroRecord, ProfileRecord,
     TraySettings,
+};
+use razer_hid::{apply_razer_dpi, apply_razer_polling_rate, apply_razer_rgb};
+use steelseries_hid::{
+    apply_steelseries_dpi, apply_steelseries_polling_rate, apply_steelseries_rgb,
 };
 use updater::{check_for_updates, open_tactile_url, UpdateInfo};
 use serde::Serialize;
@@ -100,6 +106,18 @@ fn parse_corsair_pid(device_id: &str) -> Option<u16> {
         .and_then(|hex| u16::from_str_radix(hex, 16).ok())
 }
 
+fn parse_razer_pid(device_id: &str) -> Option<u16> {
+    device_id
+        .strip_prefix("usb-1532-")
+        .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+}
+
+fn parse_steelseries_pid(device_id: &str) -> Option<u16> {
+    device_id
+        .strip_prefix("usb-1038-")
+        .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+}
+
 #[tauri::command]
 fn list_devices(state: State<SharedState>) -> Vec<DeviceSummary> {
     let configs = state.lock_store().device_configs.clone();
@@ -149,7 +167,7 @@ fn apply_dpi_config(
         cloned
     };
 
-    // Perform HID++ USB write after dropping mutex, or fall back to libratbag on Linux
+    // Perform native USB HID write after dropping mutex (Logitech -> Razer -> SteelSeries -> Linux libratbag)
     if let Some(pid) = parse_pid(&device_id) {
         match apply_hidpp_dpi(pid, target_dpi) {
             Ok(msg) => ActionResult {
@@ -161,6 +179,36 @@ fn apply_dpi_config(
             Err(err) => ActionResult {
                 ok: true,
                 message: format!("Saved {} DPI (hardware note: {})", target_dpi, err),
+                hardware_applied: false,
+                config: Some(updated),
+            },
+        }
+    } else if let Some(pid) = parse_razer_pid(&device_id) {
+        match apply_razer_dpi(pid, target_dpi).or_else(|_| apply_ratbag_dpi(&updated.name, target_dpi)) {
+            Ok(msg) => ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            },
+            Err(err) => ActionResult {
+                ok: true,
+                message: format!("Saved {} DPI (Razer note: {})", target_dpi, err),
+                hardware_applied: false,
+                config: Some(updated),
+            },
+        }
+    } else if let Some(pid) = parse_steelseries_pid(&device_id) {
+        match apply_steelseries_dpi(pid, target_dpi).or_else(|_| apply_ratbag_dpi(&updated.name, target_dpi)) {
+            Ok(msg) => ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            },
+            Err(err) => ActionResult {
+                ok: true,
+                message: format!("Saved {} DPI (SteelSeries note: {})", target_dpi, err),
                 hardware_applied: false,
                 config: Some(updated),
             },
@@ -216,6 +264,36 @@ fn set_polling_rate(device_id: String, polling_rate: u16, state: State<SharedSta
             Err(err) => ActionResult {
                 ok: true,
                 message: format!("Saved {} Hz (hardware note: {})", polling_rate, err),
+                hardware_applied: false,
+                config: Some(updated),
+            },
+        }
+    } else if let Some(pid) = parse_razer_pid(&device_id) {
+        match apply_razer_polling_rate(pid, polling_rate).or_else(|_| apply_ratbag_rate(&updated.name, polling_rate)) {
+            Ok(msg) => ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            },
+            Err(err) => ActionResult {
+                ok: true,
+                message: format!("Saved {} Hz (Razer note: {})", polling_rate, err),
+                hardware_applied: false,
+                config: Some(updated),
+            },
+        }
+    } else if let Some(pid) = parse_steelseries_pid(&device_id) {
+        match apply_steelseries_polling_rate(pid, polling_rate).or_else(|_| apply_ratbag_rate(&updated.name, polling_rate)) {
+            Ok(msg) => ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            },
+            Err(err) => ActionResult {
+                ok: true,
+                message: format!("Saved {} Hz (SteelSeries note: {})", polling_rate, err),
                 hardware_applied: false,
                 config: Some(updated),
             },
@@ -407,6 +485,36 @@ fn set_rgb_config(
             Err(err) => ActionResult {
                 ok: true,
                 message: format!("Saved RGB {} (hardware note: {})", color, err),
+                hardware_applied: false,
+                config: Some(updated),
+            },
+        }
+    } else if let Some(pid) = parse_razer_pid(&device_id) {
+        match apply_razer_rgb(pid, enabled, &color).or_else(|_| apply_ratbag_led(&updated.name, enabled, &color)) {
+            Ok(msg) => ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            },
+            Err(err) => ActionResult {
+                ok: true,
+                message: format!("Saved RGB {} (Razer note: {})", color, err),
+                hardware_applied: false,
+                config: Some(updated),
+            },
+        }
+    } else if let Some(pid) = parse_steelseries_pid(&device_id) {
+        match apply_steelseries_rgb(pid, enabled, &color).or_else(|_| apply_ratbag_led(&updated.name, enabled, &color)) {
+            Ok(msg) => ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            },
+            Err(err) => ActionResult {
+                ok: true,
+                message: format!("Saved RGB {} (SteelSeries note: {})", color, err),
                 hardware_applied: false,
                 config: Some(updated),
             },
