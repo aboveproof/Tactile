@@ -433,6 +433,14 @@ pub fn enumerate_hid_devices(
                 crate::razer_hid::read_razer_battery(pid).ok()
             } else if crate::compx_hid::COMPX_VIDS.contains(&vid) && wireless {
                 crate::compx_hid::read_compx_battery(vid, pid).ok()
+            } else if vid == crate::headset_hid::STEELSERIES_VID && kind == "headset" && wireless {
+                crate::headset_hid::read_steelseries_headset_battery(pid).ok()
+            } else if (vid == crate::headset_hid::HYPERX_KINGSTON_VID
+                || vid == crate::headset_hid::HYPERX_HP_VID)
+                && kind == "headset"
+                && wireless
+            {
+                crate::headset_hid::read_hyperx_headset_battery(vid, pid).ok()
             } else {
                 None
             };
@@ -445,8 +453,12 @@ pub fn enumerate_hid_devices(
                 "corsair-mouse-hid"
             } else if vid == crate::razer_hid::RAZER_VID {
                 "openrazer-hid"
+            } else if vid == crate::steelseries_hid::STEELSERIES_VID && kind == "headset" {
+                "headset-hid"
             } else if vid == crate::steelseries_hid::STEELSERIES_VID {
                 "rivalcfg-hid"
+            } else if vid == crate::glorious_hid::GLORIOUS_VID {
+                "sinowealth-hid"
             } else if crate::compx_hid::COMPX_VIDS.contains(&vid) {
                 "compx-hid"
             } else {

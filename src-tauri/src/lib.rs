@@ -4,6 +4,8 @@ mod corsair_headset;
 mod corsair_mouse_hid;
 mod device_catalog;
 mod gist_sync;
+mod glorious_hid;
+mod headset_hid;
 mod hid_backend;
 mod hotkeys;
 mod linux_backends;
@@ -28,6 +30,10 @@ use compx_hid::{
 };
 use corsair_mouse_hid::{apply_corsair_mouse_dpi, apply_corsair_mouse_polling_rate, CORSAIR_VID};
 use device_catalog::{get_supported_catalog, SupportedDeviceEntry};
+use glorious_hid::{
+    apply_glorious_dpi, apply_glorious_polling_rate, apply_glorious_sensor_tuning, GLORIOUS_VID,
+};
+use headset_hid::{apply_steelseries_sidetone, STEELSERIES_VID as HS_STEELSERIES_VID};
 use hotkeys::{list_global_hotkeys, spawn_global_hotkey_listener, GlobalHotkeyBinding};
 use screen_sync::sample_screen_ambient_hex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -230,6 +236,22 @@ fn set_sensor_tuning(
     };
 
     if let Some((vid, pid)) = parse_usb_vid_pid(&device_id) {
+        if vid == GLORIOUS_VID {
+            return match apply_glorious_sensor_tuning(pid, lod, db) {
+                Ok(msg) => ActionResult {
+                    ok: true,
+                    message: msg,
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved sensor tuning (Glorious note: {})", err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            };
+        }
         if COMPX_VIDS.contains(&vid) {
             return match apply_compx_sensor_tuning(
                 vid,
@@ -636,6 +658,21 @@ fn apply_dpi_config(
                     config: Some(updated),
                 },
             }
+        } else if vid == GLORIOUS_VID {
+            match apply_glorious_dpi(pid, target_dpi) {
+                Ok(msg) => ActionResult {
+                    ok: true,
+                    message: msg,
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved {} DPI (Glorious note: {})", target_dpi, err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            }
         } else if vid == CORSAIR_VID {
             match apply_corsair_mouse_dpi(pid, target_dpi) {
                 Ok(()) => ActionResult {
@@ -769,6 +806,21 @@ fn set_polling_rate(device_id: String, polling_rate: u16, state: State<SharedSta
                 Err(err) => ActionResult {
                     ok: true,
                     message: format!("Saved {} Hz (Compx note: {})", polling_rate, err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            }
+        } else if vid == GLORIOUS_VID {
+            match apply_glorious_polling_rate(pid, polling_rate) {
+                Ok(msg) => ActionResult {
+                    ok: true,
+                    message: msg,
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved {} Hz (Glorious note: {})", polling_rate, err),
                     hardware_applied: false,
                     config: Some(updated),
                 },
@@ -2084,5 +2136,39 @@ mod unit_tests {
         assert!(open_tactile_url("https://github.com/aboveproof/Tactile/../../evil/repo").is_err());
         assert!(open_tactile_url("https://github.com/aboveproof/Tactile/%2e%2e/evil").is_err());
         assert!(open_tactile_url("https://evil.example.com/Tactile").is_err());
+    }
+
+    #[test]
+    fn test_glorious_sinowealth_encoders() {
+        assert_eq!(glorious_hid::encode_glorious_polling_code(125), 0x01);
+        assert_eq!(glorious_hid::encode_glorious_polling_code(500), 0x03);
+        assert_eq!(glorious_hid::encode_glorious_polling_code(1000), 0x04);
+        assert_eq!(glorious_hid::encode_glorious_dpi_step(800), 7);
+        assert_eq!(glorious_hid::encode_glorious_dpi_step(1600), 15);
+    }
+
+    #[test]
+    fn test_headset_arctis_battery_parser() {
+        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 85, 0x00]), Some(85));
+        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 4, 0x00]), Some(100));
+        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 0, 0x00]), None);
+    }
+
+    #[test]
+    fn test_supported_catalog_has_multi_brand_coverage() {
+        let cat = device_catalog::get_supported_catalog();
+        assert!(cat.len() >= 60);
+        assert!(cat.iter().any(|d| d.brand == "Logitech"));
+        assert!(cat.iter().any(|d| d.brand == "Razer"));
+        assert!(cat.iter().any(|d| d.brand == "Corsair"));
+        assert!(cat.iter().any(|d| d.brand == "Pulsar"));
+        assert!(cat.iter().any(|d| d.brand == "Lamzu"));
+        assert!(cat.iter().any(|d| d.brand == "Glorious"));
+    }
+
+    #[test]
+    fn test_steelseries_sidetone_export_symbol() {
+        let _ = HS_STEELSERIES_VID;
+        let _ = apply_steelseries_sidetone;
     }
 }

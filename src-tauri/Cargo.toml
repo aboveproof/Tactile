@@ -1,6 +1,6 @@
 [package]
 name = "tactile"
-version = "0.3.1"
+version = "0.4.0"
 description = "Open-source cross-platform peripheral & audio hub for Linux, Windows, and macOS"
 authors = ["Tactile Contributors"]
 license = "GPL-3.0-only"
