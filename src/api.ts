@@ -409,6 +409,14 @@ export async function openReleaseUrl(url: string): Promise<void> {
   }
 }
 
+export async function installUpdate(url: string, assetName: string): Promise<string> {
+  if (isTauri) {
+    return invoke<string>("install_update", { url, assetName });
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+  return `Opened ${assetName} in browser`;
+}
+
 export async function selectAudioPreset(
   presetId: string,
   category: string,

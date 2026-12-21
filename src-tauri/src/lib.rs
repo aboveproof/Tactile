@@ -32,7 +32,7 @@ use razer_hid::{apply_razer_dpi, apply_razer_polling_rate, apply_razer_rgb};
 use steelseries_hid::{
     apply_steelseries_dpi, apply_steelseries_polling_rate, apply_steelseries_rgb,
 };
-use updater::{check_for_updates, open_tactile_url, UpdateInfo};
+use updater::{check_for_updates, download_and_install_update, open_tactile_url, UpdateInfo};
 use serde::Serialize;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -1000,6 +1000,17 @@ fn open_release_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn install_update(
+    url: String,
+    asset_name: String,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || download_and_install_update(&app, &url, &asset_name))
+        .await
+        .map_err(|e| format!("Update worker error: {}", e))?
+}
+
+#[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
     app.exit(0);
 }
@@ -1258,6 +1269,7 @@ pub fn run() {
             quit_app,
             check_updates,
             open_release_url,
+            install_update,
             get_headset_config,
             set_headset_config,
             get_corsair_telemetry,

@@ -1,8 +1,19 @@
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
 use std::time::Duration;
+use tauri::Emitter;
 
 const GITHUB_LATEST_API: &str = "https://api.github.com/repos/aboveproof/Tactile/releases/latest";
 const ALLOWED_RELEASE_PREFIX: &str = "https://github.com/aboveproof/Tactile/";
+const MAX_INSTALLER_BYTES: u64 = 250 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateProgress {
+    pub stage: String,
+    pub downloaded: u64,
+    pub total: u64,
+    pub percent: u8,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateInfo {
@@ -169,4 +180,186 @@ pub fn open_tactile_url(url: &str) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Download the verified Tactile release binary with live progress events and launch the native installer.
+pub fn download_and_install_update(
+    app: &tauri::AppHandle,
+    url: &str,
+    asset_name: &str,
+) -> Result<String, String> {
+    if !url.starts_with(ALLOWED_RELEASE_PREFIX) {
+        return Err("Refused to download update from untrusted host".into());
+    }
+    if url.chars().any(|c| c.is_control() || c == '"' || c == '\'' || c == ' ') {
+        return Err("Invalid characters in update URL".into());
+    }
+
+    // Sanitize filename to prevent path traversal
+    let clean_name: String = asset_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .take(128)
+        .collect();
+    if clean_name.is_empty() || clean_name.contains("..") {
+        return Err("Invalid installer filename".into());
+    }
+
+    let update_dir = std::env::temp_dir().join("tactile-updates");
+    std::fs::create_dir_all(&update_dir)
+        .map_err(|e| format!("Could not create temp update folder: {}", e))?;
+    let dest_path = update_dir.join(&clean_name);
+    let tmp_path = update_dir.join(format!("{}.part", clean_name));
+
+    let _ = app.emit(
+        "update-download-progress",
+        UpdateProgress {
+            stage: "connecting".into(),
+            downloaded: 0,
+            total: 0,
+            percent: 0,
+        },
+    );
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(60))
+        .build();
+
+    let resp = agent
+        .get(url)
+        .set("User-Agent", &format!("Tactile/{}", env!("CARGO_PKG_VERSION")))
+        .call()
+        .map_err(|e| format!("Download failed: {}", e))?;
+
+    let total: u64 = resp
+        .header("Content-Length")
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    if total > MAX_INSTALLER_BYTES {
+        return Err("Installer exceeds 250 MB safety limit".into());
+    }
+
+    let mut reader = resp.into_reader();
+    let mut file = std::fs::File::create(&tmp_path)
+        .map_err(|e| format!("Could not create installer file: {}", e))?;
+
+    let mut buf = [0u8; 32 * 1024];
+    let mut downloaded: u64 = 0;
+    let mut last_pct: u8 = 255;
+
+    loop {
+        let n = reader
+            .read(&mut buf)
+            .map_err(|e| format!("Network read error during update download: {}", e))?;
+        if n == 0 {
+            break;
+        }
+        downloaded += n as u64;
+        if downloaded > MAX_INSTALLER_BYTES {
+            drop(file);
+            let _ = std::fs::remove_file(&tmp_path);
+            return Err("Downloaded file exceeded 250 MB limit".into());
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("Disk write error during update download: {}", e))?;
+
+        let pct = if total > 0 {
+            ((downloaded * 100) / total).min(100) as u8
+        } else {
+            0
+        };
+        if pct != last_pct {
+            last_pct = pct;
+            let _ = app.emit(
+                "update-download-progress",
+                UpdateProgress {
+                    stage: "downloading".into(),
+                    downloaded,
+                    total,
+                    percent: pct,
+                },
+            );
+        }
+    }
+
+    file.flush()
+        .map_err(|e| format!("Failed flushing installer file: {}", e))?;
+    drop(file);
+
+    if downloaded < 100_000 {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err("Downloaded update looks incomplete or corrupted".into());
+    }
+
+    std::fs::rename(&tmp_path, &dest_path)
+        .map_err(|e| format!("Failed finalizing installer file: {}", e))?;
+
+    let _ = app.emit(
+        "update-download-progress",
+        UpdateProgress {
+            stage: "installing".into(),
+            downloaded,
+            total: total.max(downloaded),
+            percent: 100,
+        },
+    );
+
+    #[cfg(target_os = "windows")]
+    {
+        let lower = clean_name.to_lowercase();
+        if lower.ends_with(".exe") {
+            std::process::Command::new(&dest_path)
+                .spawn()
+                .map_err(|e| format!("Failed to launch Windows setup: {}", e))?;
+        } else if lower.ends_with(".msi") {
+            let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+            let msiexec = std::path::PathBuf::from(system_root)
+                .join("System32")
+                .join("msiexec.exe");
+            std::process::Command::new(msiexec)
+                .args(["/i", &dest_path.to_string_lossy()])
+                .spawn()
+                .map_err(|e| format!("Failed to launch MSI installer: {}", e))?;
+        } else {
+            return Err(format!("Unsupported Windows installer format: {}", clean_name));
+        }
+        // Exit Tactile shortly after spawning so the installer can replace files cleanly
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            handle.exit(0);
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dest_path)
+            .spawn()
+            .map_err(|e| format!("Failed to open macOS DMG: {}", e))?;
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if clean_name.to_lowercase().ends_with(".appimage") {
+            let _ = std::fs::set_permissions(&dest_path, std::fs::Permissions::from_mode(0o755));
+            std::process::Command::new(&dest_path)
+                .spawn()
+                .map_err(|e| format!("Failed to launch new AppImage: {}", e))?;
+            let handle = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(600));
+                handle.exit(0);
+            });
+        } else {
+            std::process::Command::new("xdg-open")
+                .arg(&dest_path)
+                .spawn()
+                .map_err(|e| format!("Failed to open Linux package: {}", e))?;
+        }
+    }
+
+    Ok(format!("Launching {}", clean_name))
 }

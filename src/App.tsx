@@ -14,6 +14,7 @@ import {
   getSystemBackends,
   getTraySettings,
   importStoreJson,
+  installUpdate,
   listDevices,
   openReleaseUrl,
   pullCloudGist,
@@ -34,6 +35,7 @@ import {
   windowToggleMaximize,
 } from "./api";
 import { CameraView } from "./components/CameraView";
+import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { ControllerView } from "./components/ControllerView";
 import { CustomSelect } from "./components/CustomSelect";
 import { HardwareStage } from "./components/HardwareStage";
@@ -65,6 +67,7 @@ import type {
   SystemBackends,
   TraySettings,
   UpdateInfo,
+  UpdateProgress,
 } from "./types";
 
 type NavTab = "devices" | "profiles" | "macros" | "tools" | "audio" | "rgb" | "system";
@@ -121,6 +124,10 @@ export default function App() {
   });
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [deviceFilter, setDeviceFilter] = useState<string>("all");
   const [statusLine, setStatusLine] = useState<string>("READY");
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileApp, setNewProfileApp] = useState("");
@@ -261,8 +268,30 @@ export default function App() {
         else if (info.update_available) notify(`Update v${info.latest_version} available`);
         else notify(`Up to date (v${info.current_version})`);
       }
+    } catch (err) {
+      if (!silent) notify(`Update check failed: ${String(err)}`);
     } finally {
       setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (!updateInfo?.download_url || !updateInfo.asset_name) {
+      if (updateInfo?.release_url) {
+        void openReleaseUrl(updateInfo.release_url);
+      }
+      return;
+    }
+    setInstallingUpdate(true);
+    setUpdateProgress({ stage: "connecting", downloaded: 0, total: 0, percent: 0 });
+    try {
+      const msg = await installUpdate(updateInfo.download_url, updateInfo.asset_name);
+      notify(msg);
+    } catch (err) {
+      notify(`Auto-update failed: ${String(err)}`);
+      setUpdateProgress(null);
+    } finally {
+      setInstallingUpdate(false);
     }
   };
 
@@ -341,6 +370,9 @@ export default function App() {
           e.preventDefault();
           setNav(map[e.key]);
           if (map[e.key] !== "devices") setSelectedDevice(null);
+        } else if (e.key.toLowerCase() === "k") {
+          e.preventDefault();
+          setPaletteOpen((open) => !open);
         } else if (e.key.toLowerCase() === "r") {
           e.preventDefault();
           void refreshAll();
@@ -359,6 +391,7 @@ export default function App() {
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     let unlistenProfile: (() => void) | undefined;
+    let unlistenUpdate: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
       listen<string>("navigate-tab", (e) => {
         const tab = e.payload as NavTab;
@@ -379,6 +412,12 @@ export default function App() {
         if (cancelled) fn();
         else unlistenProfile = fn;
       });
+      listen<UpdateProgress>("update-download-progress", (e) => {
+        setUpdateProgress(e.payload);
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenUpdate = fn;
+      });
     }
     return () => {
       cancelled = true;
@@ -386,6 +425,7 @@ export default function App() {
       window.removeEventListener("unhandledrejection", onRejection);
       if (unlisten) unlisten();
       if (unlistenProfile) unlistenProfile();
+      if (unlistenUpdate) unlistenUpdate();
     };
   }, []);
 
@@ -520,8 +560,88 @@ export default function App() {
 
   const selectedButton = config?.buttons.find((b) => b.id === selectedButtonId) ?? null;
 
+  const lowBatteryDevices = devices.filter(
+    (d) => d.battery_percent !== null && d.battery_percent <= appSettings.low_battery_threshold
+  );
+
+  const filteredDevices = devices.filter((d) => {
+    if (deviceFilter === "all") return true;
+    if (deviceFilter === "audio") return d.kind === "headset" || d.kind === "microphone";
+    return d.kind === deviceFilter;
+  });
+
+  const paletteCommands: PaletteCommand[] = [
+    ...devices.map((dev) => ({
+      id: `dev-${dev.id}`,
+      group: "Device",
+      label: dev.name,
+      hint: dev.kind.toUpperCase(),
+      run: () => {
+        setNav("devices");
+        void openDevice(dev);
+      },
+    })),
+    ...profiles.map((p) => ({
+      id: `prof-${p.id}`,
+      group: "Profile",
+      label: p.name,
+      hint: p.locked_dpi ? `${p.locked_dpi} DPI` : `${p.polling_rate} Hz`,
+      run: () => {
+        void selectProfile(p.id)
+          .then(() => {
+            setActiveProfileId(p.id);
+            notify(`Active profile: ${p.name}`);
+            return refreshAll();
+          })
+          .catch((err) => notify(`Profile switch failed: ${String(err)}`));
+      },
+    })),
+    {
+      id: "act-rescan",
+      group: "Action",
+      label: "Rescan USB Hardware",
+      hint: "Ctrl+R",
+      run: () => {
+        void refreshAll();
+        notify("Hardware rescanned");
+      },
+    },
+    {
+      id: "act-updates",
+      group: "Action",
+      label: "Check for Updates",
+      hint: `v${updateInfo?.current_version ?? "0.2.0"}`,
+      run: () => void handleCheckUpdates(false),
+    },
+    ...(
+      [
+        ["devices", "Devices", "Ctrl+1"],
+        ["profiles", "Profiles", "Ctrl+2"],
+        ["macros", "Macros", "Ctrl+3"],
+        ["tools", "Tools", "Ctrl+4"],
+        ["audio", "Audio", "Ctrl+5"],
+        ["rgb", "OpenRGB", "Ctrl+6"],
+        ["system", "Settings", "Ctrl+7"],
+      ] as [NavTab, string, string][]
+    ).map(([tab, label, hint]) => ({
+      id: `nav-${tab}`,
+      group: "Tab",
+      label,
+      hint,
+      run: () => {
+        setNav(tab);
+        if (tab !== "devices") setSelectedDevice(null);
+      },
+    })),
+  ];
+
   return (
     <div className="flex flex-col h-screen bg-[#0B0B0C] text-[#ECECEF] border border-[#1E1E23]">
+      <CommandPalette
+        open={paletteOpen}
+        commands={paletteCommands}
+        onClose={() => setPaletteOpen(false)}
+      />
       {/* Integrated Frameless Titlebar + Navigation */}
       <header className="h-12 shrink-0 border-b border-[#222226] bg-[#0E0E10] pl-5 flex items-center justify-between select-none">
         <div className="flex items-center h-full">
@@ -666,25 +786,51 @@ export default function App() {
               </dl>
             </div>
 
+            {devices.length >= 3 && (
+              <div className="flex flex-wrap items-center gap-2 mb-6">
+                {[
+                  ["all", "All"],
+                  ["mouse", "Mice"],
+                  ["keyboard", "Keyboards"],
+                  ["audio", "Audio"],
+                  ["camera", "Cameras"],
+                  ["gamepad", "Gamepads"],
+                ].map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setDeviceFilter(key)}
+                    className={`h-8 px-3.5 rounded-lg font-mono text-[11px] border transition-colors ${
+                      deviceFilter === key
+                        ? "bg-[#F2F2F5] border-[#F2F2F5] text-[#0B0B0C] font-semibold"
+                        : "bg-[#111113] border-[#222226] text-[#9A9AA6] hover:text-[#F2F2F5]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div
               className={
-                devices.length === 1
+                filteredDevices.length === 1
                   ? "flex-1 flex items-center justify-center"
-                  : devices.length === 2
+                  : filteredDevices.length === 2
                   ? "flex-1 flex items-center justify-center"
                   : ""
               }
             >
               <div
                 className={
-                  devices.length === 1
+                  filteredDevices.length === 1
                     ? "w-full max-w-[380px]"
-                    : devices.length === 2
+                    : filteredDevices.length === 2
                     ? "grid grid-cols-1 sm:grid-cols-2 gap-6 w-full max-w-[780px]"
                     : "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 w-full"
                 }
               >
-                {devices.map((dev) => (
+                {filteredDevices.map((dev) => (
                   <div
                     key={dev.id}
                     role="button"
@@ -1598,16 +1744,31 @@ export default function App() {
                   {updateInfo?.update_available && (
                     <button
                       type="button"
-                      onClick={() =>
-                        void openReleaseUrl(updateInfo.download_url ?? updateInfo.release_url)
-                      }
-                      className="h-9 px-4 rounded-lg bg-[#E61919] hover:bg-[#ff2929] text-xs font-semibold text-[#F2F2F5]"
+                      disabled={installingUpdate}
+                      onClick={() => void handleInstallUpdate()}
+                      className="h-9 px-4 rounded-lg bg-[#E61919] hover:bg-[#ff2929] text-xs font-semibold text-[#F2F2F5] disabled:opacity-50"
                     >
-                      Download v{updateInfo.latest_version}
+                      {installingUpdate
+                        ? `Installing (${updateProgress?.percent ?? 0}%)...`
+                        : `Install v${updateInfo.latest_version}`}
                     </button>
                   )}
                 </div>
               </div>
+              {updateProgress && (
+                <div className="px-4 py-3 bg-[#0E0E10] space-y-2">
+                  <div className="flex items-center justify-between font-mono text-[11px] text-[#9A9AA6] tabular">
+                    <span className="uppercase">{updateProgress.stage}</span>
+                    <span>{updateProgress.percent}%</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-[#1C1C22] overflow-hidden">
+                    <div
+                      className="h-full bg-[#E61919] transition-all duration-150"
+                      style={{ width: `${updateProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
               <div className="p-4 flex items-center justify-between">
                 <div>
                   <p className="text-sm font-medium text-[#F2F2F5]">Check for Updates Automatically</p>
@@ -1940,18 +2101,32 @@ export default function App() {
           {statusLine}
         </span>
         <div className="flex items-center gap-4 tabular">
+          {lowBatteryDevices.length > 0 && (
+            <span className="text-[#E61919] font-semibold">
+              LOW BATTERY: {lowBatteryDevices[0].name} ({lowBatteryDevices[0].battery_percent}%)
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="text-[#8C8C96] hover:text-[#F2F2F5]"
+            title="Open Command Palette"
+          >
+            Ctrl+K
+          </button>
           {updateInfo?.update_available && (
             <button
               type="button"
-              onClick={() =>
-                void openReleaseUrl(updateInfo.download_url ?? updateInfo.release_url)
-              }
+              disabled={installingUpdate}
+              onClick={() => void handleInstallUpdate()}
               className="text-[#E61919] hover:underline font-semibold"
             >
-              Update v{updateInfo.latest_version} Available
+              {installingUpdate
+                ? `Installing ${updateProgress?.percent ?? 0}%`
+                : `Install v${updateInfo.latest_version}`}
             </button>
           )}
-          <span>Tactile v{updateInfo?.current_version ?? "0.1.0"} · MIT</span>
+          <span>Tactile v{updateInfo?.current_version ?? "0.2.0"} · MIT</span>
         </div>
       </footer>
     </div>

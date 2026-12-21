@@ -152,6 +152,13 @@ export interface UpdateInfo {
   error: string | null;
 }
 
+export interface UpdateProgress {
+  stage: "connecting" | "downloading" | "installing" | string;
+  downloaded: number;
+  total: number;
+  percent: number;
+}
+
 export interface SystemBackends {
   os: string;
   hidpp_ready: boolean;

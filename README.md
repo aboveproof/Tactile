@@ -77,7 +77,7 @@ Tactile talks to hardware over USB HID, TCP, and Linux daemons. This table lists
 | Macro recorder and sequencer | Live keystroke capture with millisecond delays, playback modes (`once`, `repeat`, `toggle`), and mouse button bindings. |
 | Cloud profile sync | Live zero-account sync through your own private GitHub Gist. Your token stays in memory and never touches disk. |
 | Polling rate tester, switch bounce tester, eDPI converter | Live, no hardware access needed. |
-| System tray flyout, launch at login, GitHub Releases update check | Live on Windows, Linux, and macOS. |
+| System tray flyout, launch at login, one-click in-app auto-updater | Live on Windows, Linux, and macOS. Downloads and launches verified GitHub Releases installers with progress tracking. |
 | Headset 5-band EQ, noise gate, and virtual surround | Live on Linux through PipeWire and EasyEffects. Saved to profile on Windows and macOS. |
 
 Corsair hardware EQ curves and Windows-only Razer/SteelSeries USB writes need vendor-specific USB packet captures. Pull requests that add vendor HID protocols are welcome.
@@ -103,6 +103,7 @@ Build an installer with `pnpm tauri build`. Output lands in `src-tauri/target/re
 
 | Keys | Action |
 | :--- | :--- |
+| `Ctrl+K` | Open command palette |
 | `Ctrl+1` to `Ctrl+7` | Devices, Profiles, Macros, Tools, Audio, OpenRGB, Settings |
 | `Ctrl+R` | Rescan USB devices |
 | `Esc` | Close the open device |
