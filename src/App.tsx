@@ -67,16 +67,27 @@ import { ToolsView } from "./components/ToolsView";
 import {
   IconArrowLeft,
   IconBan,
+  IconCheck,
+  IconClone,
   IconCrosshair,
+  IconKeyboard,
   IconLed,
   IconLock,
   IconOnboardChip,
+  IconPin,
+  IconPlus,
   IconRefresh,
+  IconReset,
+  IconScan,
+  IconShare,
   IconTactileMark,
+  IconTrash,
+  IconUndo,
   IconWaveform,
   IconWinClose,
   IconWinMaximize,
   IconWinMinimize,
+  IconWinRestore,
 } from "./components/Icons";
 import type {
   AppSettings,
@@ -159,6 +170,9 @@ export default function App() {
   const [statusLine, setStatusLine] = useState<string>("READY");
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileApp, setNewProfileApp] = useState("");
+  const [newProfileDpi, setNewProfileDpi] = useState<number>(800);
+  const [newProfileRate, setNewProfileRate] = useState<number>(1000);
+  const [newProfileDisableDpiKeys, setNewProfileDisableDpiKeys] = useState<boolean>(true);
   const [isMaximized, setIsMaximized] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
   const [osMouse, setOsMouse] = useState<OsMouseSettings | null>(null);
@@ -832,9 +846,9 @@ export default function App() {
       id,
       name: trimmed,
       app_match: newProfileApp.trim() || null,
-      locked_dpi: 800,
-      disable_dpi_buttons: true,
-      polling_rate: 1000,
+      locked_dpi: Math.max(100, Math.min(25600, newProfileDpi || 800)),
+      disable_dpi_buttons: newProfileDisableDpiKeys,
+      polling_rate: newProfileRate,
       rgb_color: "#FFFFFF",
     });
     setProfiles(updated);
@@ -1040,16 +1054,13 @@ export default function App() {
               type="button"
               onClick={() => void handleToggleAlwaysOnTop()}
               title={alwaysOnTop ? "Unpin from top" : "Pin window Always on Top"}
-              className={`h-full w-10 flex items-center justify-center transition-colors font-mono text-[11px] ${
+              className={`h-full w-10 flex items-center justify-center transition-colors ${
                 alwaysOnTop
                   ? "text-[#E61919] bg-[#1A0D0E]"
                   : "text-[#86868F] hover:text-[#ECECEF] hover:bg-[#18181D]"
               }`}
             >
-              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
-                <path d="M5 2.5h6l-1 4 2.5 2.5H3.5L6 6.5l-1-4Z" />
-                <path d="M8 9v4.5" />
-              </svg>
+              <IconPin className="w-3.5 h-3.5" />
             </button>
             <button
               type="button"
@@ -1065,14 +1076,7 @@ export default function App() {
               title={isMaximized ? "Restore" : "Maximize"}
               className="h-full w-11 flex items-center justify-center text-[#86868F] hover:text-[#ECECEF] hover:bg-[#18181D] transition-colors"
             >
-              {isMaximized ? (
-                <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.2">
-                  <rect x="1.5" y="3.5" width="6.5" height="6.5" />
-                  <path d="M3.5 3.5V1.5h7v7h-2" />
-                </svg>
-              ) : (
-                <IconWinMaximize />
-              )}
+              {isMaximized ? <IconWinRestore /> : <IconWinMaximize />}
             </button>
             <button
               type="button"
@@ -1353,7 +1357,7 @@ export default function App() {
           selectedDevice.kind === "mouse" &&
           config &&
           config.device_id === selectedDevice.id && (
-          <div className="max-w-6xl mx-auto p-8">
+          <div className="max-w-6xl w-full mx-auto p-8">
             {/* Device Header Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222226] pb-4 mb-6">
               <div className="flex items-center gap-4">
@@ -1383,8 +1387,9 @@ export default function App() {
                     type="button"
                     onClick={() => void handleUndoConfig()}
                     title="Undo last hardware change (Ctrl+Z)"
-                    className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#F2F2F5] hover:border-[#F2F2F5] font-mono text-[11px]"
+                    className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#F2F2F5] hover:border-[#F2F2F5] font-mono text-[11px] inline-flex items-center gap-1.5"
                   >
+                    <IconUndo className="w-3.5 h-3.5" />
                     Undo
                   </button>
                 )}
@@ -1392,8 +1397,9 @@ export default function App() {
                   type="button"
                   onClick={() => void handleFactoryResetDevice()}
                   title="Reset DPI, polling rate, and buttons to defaults"
-                  className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#9A9AA6] hover:text-[#E61919] hover:border-[#E61919] font-mono text-[11px]"
+                  className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#9A9AA6] hover:text-[#E61919] hover:border-[#E61919] font-mono text-[11px] inline-flex items-center gap-1.5"
                 >
+                  <IconReset className="w-3.5 h-3.5" />
                   Reset
                 </button>
                 <button
@@ -1748,7 +1754,7 @@ export default function App() {
 
             {/* 03 / LIGHTING */}
             {deviceSubTab === "lighting" && (
-              <div className="max-w-xl bg-[#111113] border border-[#222226] rounded-xl p-6 space-y-6">
+              <div className="max-w-xl w-full bg-[#111113] border border-[#222226] rounded-xl p-6 space-y-6">
                 <div className="flex items-center justify-between border-b border-[#222226] pb-4">
                   <div>
                     <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
@@ -1842,12 +1848,17 @@ export default function App() {
 
         {/* PROFILES */}
         {nav === "profiles" && (
-          <div className="max-w-5xl mx-auto p-8 space-y-6">
-            <div className="border-b border-[#222226] pb-4">
-              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
-                PORTABLE JSON STORE
-              </p>
-              <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1">PROFILES</h1>
+          <div className="max-w-5xl w-full mx-auto p-8 space-y-6">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#222226] pb-4">
+              <div>
+                <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96]">
+                  Portable JSON Store
+                </p>
+                <h1 className="text-2xl font-semibold tracking-[-0.02em] mt-1">Profiles</h1>
+              </div>
+              <span className="font-mono text-xs text-[#8C8C96] tabular">
+                {profiles.length} {profiles.length === 1 ? "PROFILE" : "PROFILES"}
+              </span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1856,13 +1867,46 @@ export default function App() {
                 return (
                   <div
                     key={p.id}
-                    className={`p-5 rounded-xl border transition-colors ${
+                    className={`p-5 rounded-xl border transition-colors flex flex-col justify-between gap-4 ${
                       active
                         ? "bg-[#161619] border-[#3E3E48]"
                         : "bg-[#111113] border-[#222226] hover:border-[#32323A]"
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-2">
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-4">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await selectProfile(p.id);
+                            setActiveProfileId(p.id);
+                            await refreshAll();
+                            notify(`Profile active: ${p.name}`);
+                          }}
+                          className="min-w-0 text-sm font-semibold text-[#F2F2F5] hover:underline text-left truncate"
+                          title={p.name}
+                        >
+                          {p.name}
+                        </button>
+                        {active && (
+                          <span className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1A0D0E] border border-[#E61919]/50 font-mono text-[10px] text-[#E61919] font-semibold tracking-[0.06em]">
+                            <IconCheck className="w-2.5 h-2.5" />
+                            ACTIVE
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono text-xs text-[#9A9AA6] tabular">
+                        {p.locked_dpi ? `${p.locked_dpi} DPI` : "Multi-stage"} · {p.polling_rate} Hz ·{" "}
+                        {p.disable_dpi_buttons ? "DPI keys off" : "DPI keys on"}
+                      </p>
+                      {p.app_match && (
+                        <p className="font-mono text-[11px] text-[#8C8C96] truncate">
+                          Target: <span className="text-[#D4D4DC]">{p.app_match}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="pt-3 border-t border-[#1E1E24] flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={async () => {
@@ -1871,18 +1915,15 @@ export default function App() {
                           await refreshAll();
                           notify(`Profile active: ${p.name}`);
                         }}
-                        className="text-sm font-semibold text-[#F2F2F5] hover:underline text-left"
+                        disabled={active}
+                        className="h-7 px-3 rounded-md font-mono text-[11px] border border-[#26262C] bg-[#0B0B0C] text-[#F2F2F5] hover:border-[#F2F2F5] disabled:opacity-40"
                       >
-                        {p.name}
+                        {active ? "In Use" : "Activate"}
                       </button>
-                      <div className="flex items-center gap-3">
-                        {active && (
-                          <span className="font-mono text-[11px] text-[#E61919] font-semibold">
-                            ACTIVE
-                          </span>
-                        )}
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
+                          title="Duplicate profile"
                           onClick={async () => {
                             const copy: ProfileRecord = {
                               ...p,
@@ -1893,12 +1934,14 @@ export default function App() {
                             setProfiles(updated);
                             notify(`Duplicated ${p.name}`);
                           }}
-                          className="font-mono text-[11px] text-[#8C8C96] hover:text-[#F2F2F5]"
+                          className="h-7 px-2.5 rounded-md border border-[#26262C] bg-[#0B0B0C] hover:border-[#3E3E48] font-mono text-[11px] text-[#9A9AA6] hover:text-[#F2F2F5] inline-flex items-center gap-1.5"
                         >
+                          <IconClone className="w-3 h-3" />
                           Clone
                         </button>
                         <button
                           type="button"
+                          title="Copy share code"
                           onClick={async () => {
                             try {
                               const code = await encodeShareCode("profile", p.id);
@@ -1908,76 +1951,123 @@ export default function App() {
                               notify(String(err));
                             }
                           }}
-                          className="font-mono text-[11px] text-[#8C8C96] hover:text-[#F2F2F5]"
+                          className="h-7 px-2.5 rounded-md border border-[#26262C] bg-[#0B0B0C] hover:border-[#3E3E48] font-mono text-[11px] text-[#9A9AA6] hover:text-[#F2F2F5] inline-flex items-center gap-1.5"
                         >
+                          <IconShare className="w-3 h-3" />
                           Share
                         </button>
                         {profiles.length > 1 && (
                           <button
                             type="button"
+                            title="Delete profile"
                             onClick={async () => {
                               const [newActive, updated] = await deleteProfile(p.id);
                               setActiveProfileId(newActive);
                               setProfiles(updated);
                               notify(`Deleted ${p.name}`);
                             }}
-                            className="font-mono text-[11px] text-[#8C8C96] hover:text-[#E61919]"
+                            className="h-7 w-7 rounded-md border border-[#26262C] bg-[#0B0B0C] hover:border-[#E61919] text-[#8C8C96] hover:text-[#E61919] inline-flex items-center justify-center"
                           >
-                            Delete
+                            <IconTrash className="w-3 h-3" />
                           </button>
                         )}
                       </div>
                     </div>
-                    <p className="font-mono text-xs text-[#9A9AA6] tabular">
-                      {p.locked_dpi ? `${p.locked_dpi} DPI` : "Multi-stage"} · {p.polling_rate} Hz ·{" "}
-                      {p.disable_dpi_buttons ? "DPI keys off" : "DPI keys on"}
-                    </p>
-                    {p.app_match && (
-                      <p className="font-mono text-[11px] text-[#8C8C96] mt-2">
-                        Target: {p.app_match}
-                      </p>
-                    )}
                   </div>
                 );
               })}
             </div>
 
-            <div className="bg-[#111113] border border-[#222226] rounded-xl p-5 flex flex-wrap items-end gap-3">
-              <div className="flex-1 min-w-[200px]">
-                <label className="text-xs text-[#9A9AA6] block mb-1.5">New Profile Name</label>
-                <input
-                  value={newProfileName}
-                  onChange={(e) => setNewProfileName(e.target.value)}
-                  placeholder="Valorant 800 DPI"
-                  className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs focus:outline-none focus:border-[#F2F2F5]"
-                />
+            <div className="bg-[#111113] border border-[#222226] rounded-xl p-5 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+                <div className="md:col-span-4">
+                  <label className="text-xs text-[#9A9AA6] block mb-1.5">New Profile Name</label>
+                  <input
+                    value={newProfileName}
+                    onChange={(e) => setNewProfileName(e.target.value)}
+                    placeholder="Valorant 800 DPI"
+                    className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs focus:outline-none focus:border-[#F2F2F5]"
+                  />
+                </div>
+                <div className="md:col-span-3">
+                  <label className="text-xs text-[#9A9AA6] block mb-1.5">Process Match (optional)</label>
+                  <input
+                    value={newProfileApp}
+                    onChange={(e) => setNewProfileApp(e.target.value)}
+                    placeholder="cs2.exe"
+                    className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs focus:outline-none focus:border-[#F2F2F5]"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="text-xs text-[#9A9AA6] block mb-1.5">Locked DPI</label>
+                  <input
+                    type="number"
+                    min={100}
+                    max={25600}
+                    step={50}
+                    value={newProfileDpi}
+                    onChange={(e) => setNewProfileDpi(Number(e.target.value))}
+                    className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs tabular focus:outline-none focus:border-[#F2F2F5]"
+                  />
+                </div>
+                <div className="md:col-span-3 flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={scanningApps}
+                    onClick={() => void handleScanRunningApps()}
+                    className="flex-1 h-9 px-3 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#F2F2F5] inline-flex items-center justify-center gap-1.5"
+                  >
+                    <IconScan className="w-3.5 h-3.5" />
+                    {scanningApps ? "Scanning..." : "Pick App"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCreateProfile}
+                    className="h-9 px-4 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.98] transition-transform"
+                  >
+                    <IconPlus className="w-3.5 h-3.5" />
+                    Save
+                  </button>
+                </div>
               </div>
-              <div className="w-52">
-                <label className="text-xs text-[#9A9AA6] block mb-1.5">Process Match (optional)</label>
-                <input
-                  value={newProfileApp}
-                  onChange={(e) => setNewProfileApp(e.target.value)}
-                  placeholder="cs2"
-                  className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs focus:outline-none focus:border-[#F2F2F5]"
-                />
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#1E1E24]">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                    Polling
+                  </span>
+                  <div className="flex items-center rounded-lg border border-[#26262C] bg-[#0B0B0C] p-0.5">
+                    {POLLING_RATES.map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() => setNewProfileRate(rate)}
+                        className={`h-6 px-2.5 rounded font-mono text-[10px] tabular transition-colors ${
+                          newProfileRate === rate
+                            ? "bg-[#F2F2F5] text-[#0B0B0C] font-semibold"
+                            : "text-[#8C8C96] hover:text-[#F2F2F5]"
+                        }`}
+                      >
+                        {rate} Hz
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setNewProfileDisableDpiKeys((v) => !v)}
+                  className={`h-7 px-3 rounded-lg font-mono text-[10px] uppercase tracking-[0.06em] border transition-colors ${
+                    newProfileDisableDpiKeys
+                      ? "bg-[#1A0D0E] border-[#E61919]/60 text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#8C8C96]"
+                  }`}
+                >
+                  {newProfileDisableDpiKeys ? "DPI Buttons: Disabled" : "DPI Buttons: Enabled"}
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={scanningApps}
-                onClick={() => void handleScanRunningApps()}
-                className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#F2F2F5]"
-              >
-                {scanningApps ? "Scanning..." : "Pick Running App"}
-              </button>
-              <button
-                type="button"
-                onClick={handleCreateProfile}
-                className="h-9 px-5 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] text-xs font-semibold active:scale-[0.98] transition-transform"
-              >
-                Save Profile
-              </button>
+
               {runningApps.length > 0 && (
-                <div className="w-full pt-2 border-t border-[#1E1E24] flex flex-wrap gap-1.5">
+                <div className="pt-3 border-t border-[#1E1E24] flex flex-wrap gap-1.5">
                   {runningApps.map((app) => (
                     <button
                       key={app}
@@ -2371,7 +2461,7 @@ export default function App() {
                     Tactile v{updateInfo?.current_version || liveVersion}
                     {updateInfo?.update_available && (
                       <span className="ml-2 font-mono text-xs text-[#E61919]">
-                        → v{updateInfo.latest_version} available
+                        Update v{updateInfo.latest_version} available
                       </span>
                     )}
                   </p>
@@ -2862,10 +2952,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setShortcutsOpen((o) => !o)}
-            className="text-[#8C8C96] hover:text-[#F2F2F5]"
+            className="text-[#8C8C96] hover:text-[#F2F2F5] inline-flex items-center gap-1"
             title="Keyboard Shortcuts (Shift+?)"
           >
-            ?
+            <IconKeyboard className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"

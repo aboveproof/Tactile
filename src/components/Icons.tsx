@@ -92,6 +92,72 @@ export const IconChevronDown: React.FC<IconProps> = ({ className = "w-3.5 h-3.5"
   </svg>
 );
 
+export const IconPin: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M5 2.5H11L10 6.5L12.5 9H3.5L6 6.5L5 2.5Z" stroke="currentColor" strokeWidth="1.35" strokeLinejoin="miter" />
+    <path d="M8 9V13.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="square" />
+  </svg>
+);
+
+export const IconUndo: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M6.5 3.5L3 7L6.5 10.5" stroke="currentColor" strokeWidth="1.35" strokeLinecap="square" />
+    <path d="M3.5 7H10A3 3 0 0 1 10 13H7" stroke="currentColor" strokeWidth="1.35" strokeLinecap="square" />
+  </svg>
+);
+
+export const IconReset: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M3 8A5 5 0 1 0 4.5 4.4L3 6M3 3V6H6" stroke="currentColor" strokeWidth="1.35" strokeLinecap="square" />
+  </svg>
+);
+
+export const IconClone: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <rect x="5.5" y="5.5" width="7.5" height="7.5" stroke="currentColor" strokeWidth="1.3" />
+    <path d="M10.5 5.5V3H3V10.5H5.5" stroke="currentColor" strokeWidth="1.3" />
+  </svg>
+);
+
+export const IconShare: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M8 10V2.5M5 5.5L8 2.5L11 5.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
+    <path d="M3 9.5V13H13V9.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
+  </svg>
+);
+
+export const IconTrash: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M2.5 4.5H13.5M6 4.5V2.5H10V4.5M4.5 4.5L5 13.5H11L11.5 4.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
+  </svg>
+);
+
+export const IconScan: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M2.5 5.5V2.5H5.5M10.5 2.5H13.5V5.5M13.5 10.5V13.5H10.5M5.5 13.5H2.5V10.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
+    <rect x="6" y="6" width="4" height="4" stroke="currentColor" strokeWidth="1.2" />
+  </svg>
+);
+
+export const IconPlus: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M8 3V13M3 8H13" stroke="currentColor" strokeWidth="1.4" strokeLinecap="square" />
+  </svg>
+);
+
+export const IconKeyboard: React.FC<IconProps> = ({ className = "w-3.5 h-3.5" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <rect x="1.5" y="3.5" width="13" height="9" stroke="currentColor" strokeWidth="1.3" />
+    <path d="M4 6.5H5M7 6.5H8M10 6.5H12M5 9.5H11" stroke="currentColor" strokeWidth="1.3" strokeLinecap="square" />
+  </svg>
+);
+
+export const IconCheck: React.FC<IconProps> = ({ className = "w-3 h-3" }) => (
+  <svg viewBox="0 0 16 16" fill="none" className={className} aria-hidden="true">
+    <path d="M3 8.5L6.5 12L13 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="square" />
+  </svg>
+);
+
 export const IconWinMinimize: React.FC<IconProps> = ({ className = "w-3 h-3" }) => (
   <svg viewBox="0 0 12 12" fill="none" className={className} aria-hidden="true">
     <path d="M2 6H10" stroke="currentColor" strokeWidth="1.2" strokeLinecap="square" />
@@ -101,6 +167,13 @@ export const IconWinMinimize: React.FC<IconProps> = ({ className = "w-3 h-3" }) 
 export const IconWinMaximize: React.FC<IconProps> = ({ className = "w-3 h-3" }) => (
   <svg viewBox="0 0 12 12" fill="none" className={className} aria-hidden="true">
     <rect x="2" y="2" width="8" height="8" stroke="currentColor" strokeWidth="1.2" />
+  </svg>
+);
+
+export const IconWinRestore: React.FC<IconProps> = ({ className = "w-3 h-3" }) => (
+  <svg viewBox="0 0 12 12" fill="none" className={className} aria-hidden="true">
+    <rect x="1.5" y="3.5" width="6.5" height="6.5" stroke="currentColor" strokeWidth="1.2" />
+    <path d="M3.5 3.5V1.5H10.5V8.5H8" stroke="currentColor" strokeWidth="1.2" />
   </svg>
 );
 
