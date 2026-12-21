@@ -167,6 +167,13 @@ export interface TempSensor {
   celsius: number;
 }
 
+export interface ProcessMetric {
+  pid: number;
+  name: string;
+  cpu_percent: number;
+  memory_mb: number;
+}
+
 export interface SystemTelemetry {
   cpu_brand: string;
   cpu_usage: number;
@@ -177,6 +184,14 @@ export interface SystemTelemetry {
   uptime_seconds: number;
   os_label: string;
   sensors: TempSensor[];
+  top_processes: ProcessMetric[];
+}
+
+export interface OsMouseSettings {
+  enhance_pointer_precision: boolean;
+  pointer_speed: number;
+  supported: boolean;
+  backend: string;
 }
 
 export interface AudioEndpoint {

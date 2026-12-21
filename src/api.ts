@@ -12,6 +12,7 @@ import type {
   HeadsetConfig,
   MacroRecord,
   MacroStep,
+  OsMouseSettings,
   ProfileRecord,
   SystemBackends,
   SystemTelemetry,
@@ -52,6 +53,28 @@ export async function saveDeviceOverride(
 
 export async function getSystemTelemetry(): Promise<SystemTelemetry> {
   return callBackend<SystemTelemetry>("get_system_telemetry");
+}
+
+export async function getOsMouseSettings(): Promise<OsMouseSettings> {
+  return callBackend<OsMouseSettings>("get_os_mouse_settings_cmd");
+}
+
+export async function setOsMouseSettings(
+  enhancePointerPrecision: boolean,
+  pointerSpeed: number
+): Promise<OsMouseSettings> {
+  return callBackend<OsMouseSettings>("set_os_mouse_settings_cmd", {
+    enhancePointerPrecision,
+    pointerSpeed,
+  });
+}
+
+export async function listRunningApps(): Promise<string[]> {
+  return callBackend<string[]>("list_running_apps_cmd");
+}
+
+export async function resetDeviceConfig(deviceId: string, name: string): Promise<ActionResult> {
+  return callBackend<ActionResult>("reset_device_config", { deviceId, name });
 }
 
 export async function playMacro(steps: MacroStep[]): Promise<string> {
@@ -164,6 +187,21 @@ export async function windowMinimize(): Promise<void> {
 export async function windowToggleMaximize(): Promise<void> {
   assertDesktopRuntime();
   await getCurrentWindow().toggleMaximize();
+}
+
+export async function windowIsMaximized(): Promise<boolean> {
+  assertDesktopRuntime();
+  return getCurrentWindow().isMaximized();
+}
+
+export async function windowStartDragging(): Promise<void> {
+  assertDesktopRuntime();
+  await getCurrentWindow().startDragging();
+}
+
+export async function windowSetAlwaysOnTop(alwaysOnTop: boolean): Promise<void> {
+  assertDesktopRuntime();
+  await getCurrentWindow().setAlwaysOnTop(alwaysOnTop);
 }
 
 export async function windowClose(): Promise<void> {

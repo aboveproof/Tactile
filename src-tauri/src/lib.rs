@@ -6,6 +6,7 @@ mod linux_backends;
 mod macro_engine;
 mod monitor;
 mod openrgb;
+mod os_mouse;
 mod profiles;
 mod razer_hid;
 mod steelseries_hid;
@@ -32,7 +33,8 @@ use linux_backends::{
     builtin_audio_presets, get_audio_status, get_ratbag_status, AudioStatus, RatbagStatus,
 };
 use macro_engine::play_macro_steps;
-use monitor::{read_system_telemetry, SystemTelemetry};
+use monitor::{list_running_apps, read_system_telemetry, SystemTelemetry};
+use os_mouse::{get_os_mouse_settings, set_os_mouse_settings, OsMouseSettings};
 use openrgb::{probe_openrgb, set_openrgb_color, validate_openrgb_target, OpenRgbStatus};
 use profiles::{
     load_store, save_store, store_path, AppSettings, AppStore, DeviceOverride, HeadsetConfig,
@@ -165,6 +167,64 @@ fn save_device_override(
     store.sanitize();
     save_store(&store)?;
     Ok("Device customization saved".into())
+}
+
+#[tauri::command]
+fn get_os_mouse_settings_cmd() -> OsMouseSettings {
+    get_os_mouse_settings()
+}
+
+#[tauri::command]
+fn set_os_mouse_settings_cmd(
+    enhance_pointer_precision: bool,
+    pointer_speed: u32,
+) -> Result<OsMouseSettings, String> {
+    set_os_mouse_settings(enhance_pointer_precision, pointer_speed)
+}
+
+#[tauri::command]
+async fn list_running_apps_cmd() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(list_running_apps)
+        .await
+        .map_err(|e| format!("Process scan failed: {}", e))
+}
+
+#[tauri::command]
+fn reset_device_config(
+    state: State<'_, SharedState>,
+    device_id: String,
+    name: String,
+) -> Result<ActionResult, String> {
+    let clean = default_device_config(&device_id, &name);
+    {
+        let mut store = state.lock_store();
+        store.device_configs.insert(device_id.clone(), clean.clone());
+        let _ = save_store(&store);
+    }
+
+    let mut hw = false;
+    if let Some(pid) = device_id
+        .strip_prefix("logitech-")
+        .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+    {
+        let dpi_ok = apply_hidpp_dpi(pid, 800).is_ok();
+        let rate_ok = apply_hidpp_polling_rate(pid, 1000).is_ok();
+        hw = dpi_ok || rate_ok;
+    }
+
+    Ok(ActionResult {
+        ok: true,
+        message: if hw {
+            format!(
+                "Reset {} to factory defaults (800 DPI / 1000 Hz) on hardware",
+                name
+            )
+        } else {
+            format!("Reset {} profile to factory defaults", name)
+        },
+        hardware_applied: hw,
+        config: Some(clean),
+    })
 }
 
 #[tauri::command]
@@ -1630,6 +1690,10 @@ pub fn run() {
             save_device_override,
             list_os_cameras,
             get_system_telemetry,
+            get_os_mouse_settings_cmd,
+            set_os_mouse_settings_cmd,
+            list_running_apps_cmd,
+            reset_device_config,
             play_macro,
             get_audio_mixer_cmd,
             set_system_volume_cmd,

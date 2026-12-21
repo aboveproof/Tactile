@@ -14,18 +14,22 @@ import {
   getConfigDirPath,
   getDeviceConfig,
   getMacros,
+  getOsMouseSettings,
   getProfiles,
   getSystemBackends,
+  getSystemTelemetry,
   getTraySettings,
   importShareCode,
   importStoreJson,
   installUpdate,
   listDevices,
   listOsCameras,
+  listRunningApps,
   openConfigFolder,
   openReleaseUrl,
   pullCloudGist,
   pushCloudGist,
+  resetDeviceConfig,
   saveMacro,
   saveProfile,
   selectAudioPreset,
@@ -35,13 +39,17 @@ import {
   setDefaultAudioEndpoint,
   setOnboardMode,
   setOpenRgbColor,
+  setOsMouseSettings,
   setPollingRate,
   setRgbConfig,
   setSystemVolume,
   setTraySettings,
   toggleSystemMute,
   windowClose,
+  windowIsMaximized,
   windowMinimize,
+  windowSetAlwaysOnTop,
+  windowStartDragging,
   windowToggleMaximize,
 } from "./api";
 import { CameraView } from "./components/CameraView";
@@ -76,6 +84,7 @@ import type {
   DeviceConfig,
   DeviceSummary,
   MacroRecord,
+  OsMouseSettings,
   ProfileRecord,
   SystemBackends,
   TraySettings,
@@ -150,15 +159,171 @@ export default function App() {
   const [statusLine, setStatusLine] = useState<string>("READY");
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileApp, setNewProfileApp] = useState("");
+  const [isMaximized, setIsMaximized] = useState(false);
+  const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  const [osMouse, setOsMouse] = useState<OsMouseSettings | null>(null);
+  const [runningApps, setRunningApps] = useState<string[]>([]);
+  const [scanningApps, setScanningApps] = useState(false);
+  const [undoStack, setUndoStack] = useState<DeviceConfig[]>([]);
+  const [rgbEffectMode, setRgbEffectMode] = useState<"static" | "cpu-reactive" | "rainbow">("static");
+  const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const openReqRef = useRef(0);
   const rgbTimersRef = useRef<Map<string, number>>(new Map());
+  const toastIdRef = useRef(1);
+  const undoHandlerRef = useRef<() => Promise<void>>(async () => {});
 
   const notify = (msg: string) => {
     setStatusLine(msg.toUpperCase());
+    const id = toastIdRef.current++;
+    setToasts((prev) => [...prev.slice(-2), { id, text: msg }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
   };
 
+  const pushUndoSnapshot = (snapshot: DeviceConfig | null) => {
+    if (!snapshot) return;
+    setUndoStack((prev) => [...prev.slice(-14), JSON.parse(JSON.stringify(snapshot)) as DeviceConfig]);
+  };
+
+  const handleToggleMaximize = async () => {
+    try {
+      await windowToggleMaximize();
+      setIsMaximized(await windowIsMaximized());
+    } catch {
+      // Ignore outside desktop runtime
+    }
+  };
+
+  const handleToggleAlwaysOnTop = async () => {
+    const next = !alwaysOnTop;
+    try {
+      await windowSetAlwaysOnTop(next);
+      setAlwaysOnTop(next);
+      notify(next ? "Window pinned Always on Top" : "Window unpinned");
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  const handleTitlebarMouseDown = (e: React.MouseEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, [role="listbox"], [data-no-drag="true"]')) {
+      return;
+    }
+    void windowStartDragging();
+  };
+
+  const handleTitlebarDoubleClick = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, [role="listbox"], [data-no-drag="true"]')) {
+      return;
+    }
+    void handleToggleMaximize();
+  };
+
+  const handleUndoConfig = async () => {
+    if (undoStack.length === 0 || !selectedDevice || selectedDevice.kind !== "mouse") return;
+    const prev = undoStack[undoStack.length - 1];
+    if (prev.device_id !== selectedDevice.id) return;
+    setUndoStack((s) => s.slice(0, -1));
+    try {
+      const res = await applyDpiConfig(prev.device_id, prev.dpi_stages, prev.active_stage);
+      await setPollingRate(prev.device_id, prev.polling_rate);
+      await setRgbConfig(prev.device_id, prev.rgb_enabled, prev.rgb_mode, prev.rgb_color, prev.rgb_brightness);
+      setConfig({
+        ...(res.config ?? prev),
+        polling_rate: prev.polling_rate,
+        rgb_color: prev.rgb_color,
+        rgb_enabled: prev.rgb_enabled,
+      });
+      await refreshAll();
+      notify("Reverted previous hardware change");
+    } catch (err) {
+      notify(`Undo failed: ${String(err)}`);
+    }
+  };
+  undoHandlerRef.current = handleUndoConfig;
+
+  const handleFactoryResetDevice = async () => {
+    if (!selectedDevice || selectedDevice.kind !== "mouse") return;
+    pushUndoSnapshot(config);
+    try {
+      const res = await resetDeviceConfig(selectedDevice.id, selectedDevice.name);
+      if (res.config) setConfig(res.config);
+      await refreshAll();
+      notify(res.message);
+    } catch (err) {
+      notify(`Factory reset failed: ${String(err)}`);
+    }
+  };
+
+  const handleScanRunningApps = async () => {
+    setScanningApps(true);
+    try {
+      const apps = await listRunningApps();
+      setRunningApps(apps);
+      notify(`Found ${apps.length} running apps`);
+    } catch (err) {
+      notify(String(err));
+    } finally {
+      setScanningApps(false);
+    }
+  };
+
+  const handleUpdateOsMouse = async (accel: boolean, speed: number) => {
+    try {
+      const updated = await setOsMouseSettings(accel, speed);
+      setOsMouse(updated);
+      notify(
+        accel
+          ? `OS pointer acceleration enabled (speed ${updated.pointer_speed}/20)`
+          : `OS pointer acceleration disabled · raw 1:1 (speed ${updated.pointer_speed}/20)`
+      );
+    } catch (err) {
+      notify(String(err));
+    }
+  };
+
+  useEffect(() => {
+    if (rgbEffectMode === "static" || !backends?.openrgb.connected) return;
+    let alive = true;
+    const rainbowPalette = ["#E61919", "#F59E0B", "#10B981", "#06B6D4", "#3B82F6", "#A855F7"];
+    let step = 0;
+
+    const tick = async () => {
+      if (!alive) return;
+      try {
+        let hex = "#3B82F6";
+        if (rgbEffectMode === "cpu-reactive") {
+          const t = await getSystemTelemetry();
+          if (t.cpu_usage >= 75) hex = "#E61919";
+          else if (t.cpu_usage >= 50) hex = "#F59E0B";
+          else if (t.cpu_usage >= 25) hex = "#10B981";
+          else hex = "#3B82F6";
+        } else {
+          hex = rainbowPalette[step % rainbowPalette.length];
+          step++;
+        }
+        setOpenRgbColorState(hex);
+        await setOpenRgbColor(null, hex);
+      } catch {
+        // Ignore transient OpenRGB socket errors
+      }
+    };
+
+    void tick();
+    const timer = window.setInterval(() => void tick(), rgbEffectMode === "cpu-reactive" ? 2500 : 1200);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [rgbEffectMode, backends?.openrgb.connected]);
+
   const refreshAll = async () => {
-    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams, mixer, cfgDir, ver] = await Promise.all([
+    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams, mixer, cfgDir, ver, mouseOs] = await Promise.all([
       listDevices(),
       getProfiles(),
       getSystemBackends(),
@@ -168,9 +333,12 @@ export default function App() {
       getCloudGistId(),
       listOsCameras().catch(() => [] as string[]),
       getAudioMixer().catch(() => null),
-      getConfigDirPath().catch(() => "%APPDATA%\\tactile"),
+      getConfigDirPath().catch(() => ""),
       getAppVersion().catch(() => ""),
+      getOsMouseSettings().catch(() => null),
     ]);
+    if (mouseOs) setOsMouse(mouseOs);
+    windowIsMaximized().then(setIsMaximized).catch(() => {});
     const mergedDevices: DeviceSummary[] = [...devs];
 
     // Discover connected UVC webcams / capture devices with real OS friendly names (1.2s timeout guard)
@@ -449,9 +617,16 @@ export default function App() {
         } else if (key === "k") {
           e.preventDefault();
           setPaletteOpen((open) => !open);
+        } else if (key === "z") {
+          e.preventDefault();
+          void undoHandlerRef.current();
         }
+      } else if (e.key === "?" && !e.defaultPrevented) {
+        e.preventDefault();
+        setShortcutsOpen((o) => !o);
       } else if (e.key === "Escape" && !e.defaultPrevented) {
-        if (paletteOpen) setPaletteOpen(false);
+        if (shortcutsOpen) setShortcutsOpen(false);
+        else if (paletteOpen) setPaletteOpen(false);
         else if (editingDevice) setEditingDevice(null);
         else setSelectedDevice(null);
       }
@@ -566,6 +741,7 @@ export default function App() {
 
   const handleDpiCommit = async (stageIndex: number, value: number) => {
     if (!config) return;
+    pushUndoSnapshot(config);
     const stages = [...config.dpi_stages];
     stages[stageIndex] = value;
     const res = await applyDpiConfig(config.device_id, stages, stageIndex);
@@ -594,6 +770,7 @@ export default function App() {
 
   const handlePollingRate = async (rate: number) => {
     if (!config) return;
+    pushUndoSnapshot(config);
     const res = await setPollingRate(config.device_id, rate);
     if (res.config) setConfig(res.config);
     notify(res.message);
@@ -759,7 +936,12 @@ export default function App() {
         notify={notify}
       />
       {/* Integrated Frameless Titlebar + Navigation */}
-      <header className="h-12 shrink-0 border-b border-[#222226] bg-[#0E0E10] pl-5 flex items-center justify-between select-none">
+      <header
+        data-tauri-drag-region
+        onMouseDown={handleTitlebarMouseDown}
+        onDoubleClick={handleTitlebarDoubleClick}
+        className="h-12 shrink-0 border-b border-[#222226] bg-[#0E0E10] pl-4 flex items-center justify-between select-none"
+      >
         <div className="flex items-center h-full">
           <button
             type="button"
@@ -767,7 +949,7 @@ export default function App() {
               setNav("devices");
               setSelectedDevice(null);
             }}
-            className="flex items-center gap-2.5 pr-6 h-full border-r border-[#222226] active:opacity-80"
+            className="flex items-center gap-2.5 pr-5 h-full border-r border-[#222226] active:opacity-80"
           >
             <IconTactileMark className="w-5 h-5 text-[#F2F2F5]" />
             <span className="text-[13px] font-semibold tracking-[0.06em] uppercase text-[#F2F2F5]">
@@ -797,7 +979,7 @@ export default function App() {
                     setNav(key);
                     if (key !== "devices") setSelectedDevice(null);
                   }}
-                  className={`relative h-full px-4 text-[13px] font-medium border-r border-[#222226] transition-colors ${
+                  className={`relative h-full px-3 text-[13px] font-medium border-r border-[#222226] transition-colors ${
                     active
                       ? "bg-[#161619] text-[#F2F2F5]"
                       : "text-[#9A9AA6] hover:text-[#F2F2F5] hover:bg-[#131316]"
@@ -814,10 +996,10 @@ export default function App() {
         </div>
 
         {/* Window Drag Region */}
-        <div data-tauri-drag-region className="flex-1 h-full" />
+        <div data-tauri-drag-region className="flex-1 min-w-[32px] h-full" />
 
         <div className="flex items-center h-full">
-          <div className="flex items-center gap-2.5 pr-4">
+          <div data-no-drag="true" className="flex items-center gap-2 pr-3">
             <CustomSelect
               ariaLabel="Active Profile"
               value={activeProfileId}
@@ -853,7 +1035,22 @@ export default function App() {
           </div>
 
           {/* Custom Frameless Window Controls */}
-          <div className="flex items-center h-full border-l border-[#222226]">
+          <div data-no-drag="true" className="flex items-center h-full border-l border-[#222226]">
+            <button
+              type="button"
+              onClick={() => void handleToggleAlwaysOnTop()}
+              title={alwaysOnTop ? "Unpin from top" : "Pin window Always on Top"}
+              className={`h-full w-10 flex items-center justify-center transition-colors font-mono text-[11px] ${
+                alwaysOnTop
+                  ? "text-[#E61919] bg-[#1A0D0E]"
+                  : "text-[#86868F] hover:text-[#ECECEF] hover:bg-[#18181D]"
+              }`}
+            >
+              <svg viewBox="0 0 16 16" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="1.5">
+                <path d="M5 2.5h6l-1 4 2.5 2.5H3.5L6 6.5l-1-4Z" />
+                <path d="M8 9v4.5" />
+              </svg>
+            </button>
             <button
               type="button"
               onClick={() => void windowMinimize()}
@@ -864,11 +1061,18 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={() => void windowToggleMaximize()}
-              title="Maximize"
+              onClick={() => void handleToggleMaximize()}
+              title={isMaximized ? "Restore" : "Maximize"}
               className="h-full w-11 flex items-center justify-center text-[#86868F] hover:text-[#ECECEF] hover:bg-[#18181D] transition-colors"
             >
-              <IconWinMaximize />
+              {isMaximized ? (
+                <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="1.2">
+                  <rect x="1.5" y="3.5" width="6.5" height="6.5" />
+                  <path d="M3.5 3.5V1.5h7v7h-2" />
+                </svg>
+              ) : (
+                <IconWinMaximize />
+              )}
             </button>
             <button
               type="button"
@@ -1174,6 +1378,24 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-2">
+                {undoStack.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleUndoConfig()}
+                    title="Undo last hardware change (Ctrl+Z)"
+                    className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#F2F2F5] hover:border-[#F2F2F5] font-mono text-[11px]"
+                  >
+                    Undo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleFactoryResetDevice()}
+                  title="Reset DPI, polling rate, and buttons to defaults"
+                  className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#111113] text-[#9A9AA6] hover:text-[#E61919] hover:border-[#E61919] font-mono text-[11px]"
+                >
+                  Reset
+                </button>
                 <button
                   type="button"
                   onClick={handleLock800Dpi}
@@ -1464,6 +1686,62 @@ export default function App() {
                       ))}
                     </div>
                   </div>
+
+                  {osMouse && osMouse.supported && (
+                    <div className="p-6 space-y-4">
+                      <div className="flex items-start justify-between gap-4">
+                        <div>
+                          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                            OS RAW INPUT ({osMouse.backend})
+                          </p>
+                          <h3 className="text-base font-semibold uppercase mt-0.5">
+                            POINTER ACCELERATION
+                          </h3>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleUpdateOsMouse(
+                              !osMouse.enhance_pointer_precision,
+                              osMouse.pointer_speed
+                            )
+                          }
+                          className={`h-8 px-4 rounded-lg font-mono text-[11px] font-semibold uppercase tracking-[0.08em] border transition-colors ${
+                            osMouse.enhance_pointer_precision
+                              ? "bg-[#1A0D0E] border-[#E61919] text-[#F2F2F5]"
+                              : "bg-[#0B0B0C] border-[#26262C] text-[#10B981]"
+                          }`}
+                        >
+                          {osMouse.enhance_pointer_precision ? "ON (ACCEL)" : "OFF (RAW 1:1)"}
+                        </button>
+                      </div>
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between font-mono text-[11px] text-[#9A9AA6] tabular">
+                          <span>OS POINTER SPEED</span>
+                          <span className="text-[#F2F2F5] font-semibold">
+                            {osMouse.pointer_speed} / 20 {osMouse.pointer_speed === 10 ? "· 6/11 RAW" : ""}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={20}
+                          step={1}
+                          value={osMouse.pointer_speed}
+                          onChange={(e) =>
+                            setOsMouse({ ...osMouse, pointer_speed: Number(e.target.value) })
+                          }
+                          onPointerUp={(e) =>
+                            void handleUpdateOsMouse(
+                              osMouse.enhance_pointer_precision,
+                              Number((e.target as HTMLInputElement).value)
+                            )
+                          }
+                          className="hw-slider"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1606,6 +1884,22 @@ export default function App() {
                         <button
                           type="button"
                           onClick={async () => {
+                            const copy: ProfileRecord = {
+                              ...p,
+                              id: `${p.id}-copy-${Date.now().toString(36)}`,
+                              name: `${p.name} (Copy)`,
+                            };
+                            const updated = await saveProfile(copy);
+                            setProfiles(updated);
+                            notify(`Duplicated ${p.name}`);
+                          }}
+                          className="font-mono text-[11px] text-[#8C8C96] hover:text-[#F2F2F5]"
+                        >
+                          Clone
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
                             try {
                               const code = await encodeShareCode("profile", p.id);
                               await navigator.clipboard.writeText(code);
@@ -1669,11 +1963,42 @@ export default function App() {
               </div>
               <button
                 type="button"
+                disabled={scanningApps}
+                onClick={() => void handleScanRunningApps()}
+                className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#F2F2F5]"
+              >
+                {scanningApps ? "Scanning..." : "Pick Running App"}
+              </button>
+              <button
+                type="button"
                 onClick={handleCreateProfile}
                 className="h-9 px-5 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] text-xs font-semibold active:scale-[0.98] transition-transform"
               >
                 Save Profile
               </button>
+              {runningApps.length > 0 && (
+                <div className="w-full pt-2 border-t border-[#1E1E24] flex flex-wrap gap-1.5">
+                  {runningApps.map((app) => (
+                    <button
+                      key={app}
+                      type="button"
+                      onClick={() => {
+                        setNewProfileApp(app);
+                        if (!newProfileName.trim()) {
+                          setNewProfileName(app.replace(/\.exe$/i, ""));
+                        }
+                      }}
+                      className={`h-7 px-2.5 rounded-md font-mono text-[11px] border transition-colors ${
+                        newProfileApp === app
+                          ? "bg-[#F2F2F5] text-[#0B0B0C] border-[#F2F2F5] font-semibold"
+                          : "bg-[#0B0B0C] text-[#9A9AA6] border-[#26262C] hover:text-[#F2F2F5]"
+                      }`}
+                    >
+                      {app}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className="bg-[#111113] border border-[#222226] rounded-xl p-4 flex flex-wrap items-center gap-3">
@@ -1916,9 +2241,35 @@ export default function App() {
                       title={`Sync all to ${c}`}
                     />
                   ))}
+                  <div className="flex items-center rounded-lg border border-[#26262C] bg-[#0B0B0C] p-0.5 mr-1">
+                    {(
+                      [
+                        ["static", "Static"],
+                        ["cpu-reactive", "CPU Reactive"],
+                        ["rainbow", "Rainbow"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => {
+                          setRgbEffectMode(mode);
+                          notify(`OpenRGB engine: ${label}`);
+                        }}
+                        className={`h-7 px-2.5 rounded-md font-mono text-[10px] transition-colors ${
+                          rgbEffectMode === mode
+                            ? "bg-[#E61919] text-[#F2F2F5] font-semibold"
+                            : "text-[#8C8C96] hover:text-[#F2F2F5]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                   <button
                     type="button"
                     onClick={async () => {
+                      setRgbEffectMode("static");
                       try {
                         const msg = await setOpenRgbColor(null, openRgbColor);
                         notify(msg);
@@ -2438,7 +2789,65 @@ export default function App() {
         )}
       </main>
 
-      {/* Bottom Telemetry Status Strip (replaces floating toast pill) */}
+      {/* Toast Stack */}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-11 right-5 z-40 flex flex-col gap-2 pointer-events-none">
+          {toasts.map((t) => (
+            <div
+              key={t.id}
+              className="pointer-events-auto px-3.5 py-2 rounded-lg bg-[#141418] border border-[#32323A] shadow-xl flex items-center gap-2.5 text-xs text-[#F2F2F5] max-w-sm"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E61919] shrink-0" />
+              <span className="truncate">{t.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Keyboard Shortcuts Cheat Sheet */}
+      {shortcutsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShortcutsOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-[#111113] border border-[#32323A] rounded-xl overflow-hidden shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 border-b border-[#222226] flex items-center justify-between">
+              <span className="font-mono text-xs uppercase tracking-[0.08em] text-[#F2F2F5] font-semibold">
+                Keyboard Shortcuts
+              </span>
+              <button
+                type="button"
+                onClick={() => setShortcutsOpen(false)}
+                className="font-mono text-xs text-[#8C8C96] hover:text-[#F2F2F5]"
+              >
+                ESC
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 font-mono text-xs">
+              {[
+                ["Ctrl+K", "Open Command Palette"],
+                ["Ctrl+1..8", "Switch primary tabs"],
+                ["Ctrl+Z", "Undo last mouse hardware change"],
+                ["Shift+?", "Toggle this shortcuts panel"],
+                ["Double-click header", "Maximize or restore window"],
+                ["ESC", "Close modal or leave device studio"],
+              ].map(([k, desc]) => (
+                <div key={k} className="flex items-center justify-between gap-4">
+                  <span className="text-[#9A9AA6]">{desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-[#0B0B0C] border border-[#26262C] text-[#F2F2F5]">
+                    {k}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Telemetry Status Strip */}
       <footer className="h-8 shrink-0 border-t border-[#222226] bg-[#0E0E10] px-5 flex items-center justify-between font-mono text-[11px] tracking-[0.04em] text-[#8C8C96]">
         <span className="flex items-center gap-2 text-[#D4D4DC]">
           <span className="inline-block w-1.5 h-1.5 bg-[#E61919]" />
@@ -2450,6 +2859,14 @@ export default function App() {
               LOW BATTERY: {lowBatteryDevices[0].name} ({lowBatteryDevices[0].battery_percent}%)
             </span>
           )}
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen((o) => !o)}
+            className="text-[#8C8C96] hover:text-[#F2F2F5]"
+            title="Keyboard Shortcuts (Shift+?)"
+          >
+            ?
+          </button>
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
@@ -2470,7 +2887,7 @@ export default function App() {
                 : `Install v${updateInfo.latest_version}`}
             </button>
           )}
-          <span>Tactile v{updateInfo?.current_version ?? liveVersion} · GPL-3.0</span>
+          <span>Tactile v{updateInfo?.current_version || liveVersion} · GPL-3.0</span>
         </div>
       </footer>
     </div>
