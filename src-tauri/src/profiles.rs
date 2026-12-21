@@ -44,6 +44,8 @@ pub struct AppSettings {
     pub openrgb_port: u16,
     #[serde(default = "default_true")]
     pub auto_check_updates: bool,
+    #[serde(default = "default_true")]
+    pub auto_install_updates: bool,
 }
 
 fn default_true() -> bool {
@@ -62,6 +64,7 @@ impl Default for AppSettings {
             openrgb_host: "127.0.0.1".into(),
             openrgb_port: 6742,
             auto_check_updates: true,
+            auto_install_updates: true,
         }
     }
 }

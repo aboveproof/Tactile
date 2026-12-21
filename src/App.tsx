@@ -121,6 +121,7 @@ export default function App() {
     openrgb_host: "127.0.0.1",
     openrgb_port: 6742,
     auto_check_updates: true,
+    auto_install_updates: true,
   });
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -258,11 +259,16 @@ export default function App() {
     notify("Exported tactile-config.json");
   };
 
-  const handleCheckUpdates = async (silent = false) => {
+  const handleCheckUpdates = async (silent = false, autoInstall = false) => {
     setCheckingUpdate(true);
     try {
       const info = await checkUpdates();
       setUpdateInfo(info);
+      if (info.update_available && autoInstall && info.download_url && info.asset_name) {
+        notify(`Updating to v${info.latest_version}...`);
+        void handleInstallUpdate(info);
+        return;
+      }
       if (!silent) {
         if (info.error) notify(info.error);
         else if (info.update_available) notify(`Update v${info.latest_version} available`);
@@ -275,17 +281,18 @@ export default function App() {
     }
   };
 
-  const handleInstallUpdate = async () => {
-    if (!updateInfo?.download_url || !updateInfo.asset_name) {
-      if (updateInfo?.release_url) {
-        void openReleaseUrl(updateInfo.release_url);
+  const handleInstallUpdate = async (overrideInfo?: UpdateInfo) => {
+    const info = overrideInfo ?? updateInfo;
+    if (!info?.download_url || !info.asset_name) {
+      if (info?.release_url) {
+        void openReleaseUrl(info.release_url);
       }
       return;
     }
     setInstallingUpdate(true);
     setUpdateProgress({ stage: "connecting", downloaded: 0, total: 0, percent: 0 });
     try {
-      const msg = await installUpdate(updateInfo.download_url, updateInfo.asset_name);
+      const msg = await installUpdate(info.download_url, info.asset_name);
       notify(msg);
     } catch (err) {
       notify(`Auto-update failed: ${String(err)}`);
@@ -351,7 +358,7 @@ export default function App() {
       }
       const settings = await getAppSettings();
       if (settings.auto_check_updates) {
-        void handleCheckUpdates(true);
+        void handleCheckUpdates(true, settings.auto_install_updates);
       }
     });
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -1788,6 +1795,27 @@ export default function App() {
                   }`}
                 >
                   {appSettings.auto_check_updates ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Auto-Install &amp; Relaunch Updates</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Download new releases in the background, install silently, and relaunch Tactile.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateAppSetting({ auto_install_updates: !appSettings.auto_install_updates })
+                  }
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
+                    appSettings.auto_install_updates
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {appSettings.auto_install_updates ? "ON" : "OFF"}
                 </button>
               </div>
             </div>

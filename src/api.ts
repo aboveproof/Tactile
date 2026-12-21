@@ -255,6 +255,7 @@ let mockAppSettings: AppSettings = {
   openrgb_host: "127.0.0.1",
   openrgb_port: 6742,
   auto_check_updates: true,
+  auto_install_updates: true,
 };
 
 export async function getAppSettings(): Promise<AppSettings> {

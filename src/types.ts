@@ -90,6 +90,7 @@ export interface AppSettings {
   openrgb_host: string;
   openrgb_port: number;
   auto_check_updates: boolean;
+  auto_install_updates: boolean;
 }
 
 export interface HeadsetConfig {

@@ -307,27 +307,60 @@ pub fn download_and_install_update(
 
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
         let lower = clean_name.to_lowercase();
+        let current_exe = std::env::current_exe()
+            .ok()
+            .map(|p| p.to_string_lossy().to_string())
+            .filter(|s| !s.chars().any(|c| c.is_control() || c == '"'));
+        let dest_str = dest_path.to_string_lossy().to_string();
+        if dest_str.chars().any(|c| c.is_control() || c == '"') {
+            return Err("Invalid characters in temp installer path".into());
+        }
+
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let cmd_exe = std::path::PathBuf::from(&system_root)
+            .join("System32")
+            .join("cmd.exe");
+
+        let relaunch = current_exe
+            .map(|exe| format!(" && start \"\" \"{}\"", exe))
+            .unwrap_or_default();
+
         if lower.ends_with(".exe") {
-            std::process::Command::new(&dest_path)
+            // Wait ~1s for Tactile to exit, run NSIS installer silently (/S), then relaunch Tactile
+            let script = format!(
+                "ping -n 2 127.0.0.1 >nul && \"{}\" /S{}",
+                dest_str, relaunch
+            );
+            std::process::Command::new(&cmd_exe)
+                .args(["/C", &script])
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
-                .map_err(|e| format!("Failed to launch Windows setup: {}", e))?;
+                .map_err(|e| format!("Failed to launch silent Windows setup: {}", e))?;
         } else if lower.ends_with(".msi") {
-            let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-            let msiexec = std::path::PathBuf::from(system_root)
+            let msiexec = std::path::PathBuf::from(&system_root)
                 .join("System32")
                 .join("msiexec.exe");
-            std::process::Command::new(msiexec)
-                .args(["/i", &dest_path.to_string_lossy()])
+            let script = format!(
+                "ping -n 2 127.0.0.1 >nul && \"{}\" /i \"{}\" /passive /norestart{}",
+                msiexec.to_string_lossy(),
+                dest_str,
+                relaunch
+            );
+            std::process::Command::new(&cmd_exe)
+                .args(["/C", &script])
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
                 .map_err(|e| format!("Failed to launch MSI installer: {}", e))?;
         } else {
             return Err(format!("Unsupported Windows installer format: {}", clean_name));
         }
-        // Exit Tactile shortly after spawning so the installer can replace files cleanly
+
         let handle = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(600));
+            std::thread::sleep(Duration::from_millis(300));
             handle.exit(0);
         });
     }
@@ -345,12 +378,23 @@ pub fn download_and_install_update(
         use std::os::unix::fs::PermissionsExt;
         if clean_name.to_lowercase().ends_with(".appimage") {
             let _ = std::fs::set_permissions(&dest_path, std::fs::Permissions::from_mode(0o755));
-            std::process::Command::new(&dest_path)
+            let launch_target = if let Ok(current_appimage) = std::env::var("APPIMAGE") {
+                let target = std::path::PathBuf::from(&current_appimage);
+                if std::fs::copy(&dest_path, &target).is_ok() {
+                    let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
+                    target
+                } else {
+                    dest_path.clone()
+                }
+            } else {
+                dest_path.clone()
+            };
+            std::process::Command::new(&launch_target)
                 .spawn()
                 .map_err(|e| format!("Failed to launch new AppImage: {}", e))?;
             let handle = app.clone();
             std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(600));
+                std::thread::sleep(Duration::from_millis(300));
                 handle.exit(0);
             });
         } else {
@@ -361,5 +405,5 @@ pub fn download_and_install_update(
         }
     }
 
-    Ok(format!("Launching {}", clean_name))
+    Ok(format!("Installing {} silently and relaunching...", clean_name))
 }
