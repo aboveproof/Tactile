@@ -11,6 +11,9 @@ import App from "./App";
 import { TrayPopup } from "./TrayPopup";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
+import { installTilt } from "./tilt";
+
+installTilt();
 
 const isTrayView =
   typeof window !== "undefined" &&

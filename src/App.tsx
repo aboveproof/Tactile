@@ -1288,7 +1288,8 @@ export default function App() {
                       }
                     }}
                     onClick={() => void openDevice(dev)}
-                    className="group bg-[#111113] border border-[#222226] hover:border-[#3E3E48] hover:bg-[#141418] rounded-xl transition-all duration-150 hover:-translate-y-0.5 p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
+                    data-tilt
+                    className="device-card group border border-[#222226] hover:border-[#3E3E48] rounded-2xl p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
                   >
                     <div className="flex items-start justify-between gap-2 border-b border-[#222226] pb-3">
                       <div className="min-w-0">

@@ -219,7 +219,7 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
       </div>
 
       {/* Main iCUE Layout: Left Section Rail + Center Stage + Bottom 3-Card Dock */}
-      <div className="flex-1 flex flex-col p-6 gap-5 min-h-0 overflow-y-auto max-w-6xl w-full mx-auto">
+      <div className="flex-1 flex flex-col p-6 gap-5 min-h-0 overflow-y-auto max-w-[1280px] w-full mx-auto">
         {/* Top Row: iCUE Left Nav Card + Floating Studio Headset Stage */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
           <aside className="lg:col-span-3 bg-[var(--bg-panel)] border border-[var(--border-hairline)] rounded-xl p-4 flex flex-col justify-between gap-4">
@@ -260,15 +260,17 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
           </aside>
 
           {/* Center Studio Product Stage */}
-          <div className="lg:col-span-9 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl flex items-center justify-center min-h-[240px] relative overflow-hidden p-6">
+          <div className="lg:col-span-9 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl flex items-center justify-center min-h-[300px] relative overflow-hidden p-6">
+            <div className="stage-spot" aria-hidden />
             {imgSrc && (
               <img
                 src={imgSrc}
                 alt={device.name}
                 draggable={false}
-                className="h-52 w-auto object-contain drop-shadow-[0_24px_32px_rgba(0,0,0,0.85)]"
+                className="hero-render relative z-[1] h-64 w-auto object-contain"
               />
             )}
+            <div className="hero-floor" aria-hidden />
           </div>
         </div>
 

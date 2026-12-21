@@ -320,3 +320,66 @@ input[type="range"].hw-slider::-webkit-slider-thumb {
 @media (prefers-reduced-motion: reduce) {
   .hero-render, .dpi-fill, button { animation: none !important; transition: none !important; }
 }
+
+/* Callout dots */
+.callout-dot {
+  background: radial-gradient(circle at 35% 30%, #ffffff, #c9c9d2 65%, #9a9aa6);
+  box-shadow: 0 0 0 2px rgba(6, 6, 7, 0.9), 0 0 12px rgba(255, 255, 255, 0.45);
+  transition: scale 140ms var(--ease-out), box-shadow 200ms var(--ease-out), background 160ms var(--ease-out);
+}
+.callout-dot:hover { scale: 1.25; }
+.callout-dot-off {
+  background: #060607;
+  box-shadow: 0 0 0 2px #e61919, 0 0 10px rgba(230, 25, 25, 0.35);
+}
+.callout-dot-sel {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 5px rgba(6, 6, 7, 0.8), 0 0 18px var(--accent);
+  scale: 1.15;
+  animation: dotPulse 1.8s ease-in-out infinite;
+}
+@keyframes dotPulse {
+  0%, 100% { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 5px rgba(6, 6, 7, 0.8), 0 0 14px var(--accent); }
+  50% { box-shadow: 0 0 0 6px var(--accent-soft), 0 0 0 8px rgba(6, 6, 7, 0.6), 0 0 24px var(--accent); }
+}
+
+/* Spotlight behind hero renders */
+.stage-spot {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 55% 60% at 50% 45%, rgba(255, 255, 255, 0.055), transparent 70%);
+  pointer-events: none;
+}
+
+/* Device cards: tilt + glare + depth */
+.device-card {
+  --rx: 0deg;
+  --ry: 0deg;
+  --mx: 50%;
+  --my: 0%;
+  --glare: 0;
+  position: relative;
+  background-color: #111113;
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 55%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 18px 40px -20px rgba(0, 0, 0, 0.9);
+  transform: perspective(900px) rotateX(var(--rx)) rotateY(var(--ry));
+  transition: transform 220ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 220ms var(--ease-out);
+  will-change: transform;
+}
+.device-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(240px circle at var(--mx) var(--my), rgba(255, 255, 255, 0.1), transparent 65%);
+  opacity: var(--glare);
+  transition: opacity 200ms var(--ease-out);
+  pointer-events: none;
+}
+.device-card:hover {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 28px 50px -22px rgba(0, 0, 0, 0.95), 0 0 0 1px var(--accent-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  .device-card { transform: none !important; }
+  .callout-dot-sel { animation: none; }
+}

@@ -75,22 +75,73 @@ interface CalloutDef {
   labelY: number;
 }
 
+// Dot coordinates are percentages of the mouse render's visible content box (not the stage), so they follow the image.
 const VIEW1_CALLOUTS: CalloutDef[] = [
-  { id: 0, side: "left", dotX: 39, dotY: 25, labelX: 6, labelY: 20 },
-  { id: 7, side: "left", dotX: 28, dotY: 28, labelX: 6, labelY: 33 },
-  { id: 6, side: "left", dotX: 26, dotY: 36, labelX: 6, labelY: 46 },
-  { id: 9, side: "left", dotX: 46, dotY: 32, labelX: 6, labelY: 59 },
-  { id: 2, side: "top", dotX: 50, dotY: 28, labelX: 50, labelY: 7 },
-  { id: 1, side: "right", dotX: 62, dotY: 25, labelX: 94, labelY: 20 },
-  { id: 10, side: "right", dotX: 55, dotY: 32, labelX: 94, labelY: 38 },
-  { id: 8, side: "right", dotX: 50, dotY: 46, labelX: 94, labelY: 56 },
+  { id: 0, side: "left", dotX: 38.6, dotY: 15.4, labelX: 6, labelY: 20 },
+  { id: 7, side: "left", dotX: 23.6, dotY: 21.2, labelX: 6, labelY: 33 },
+  { id: 6, side: "left", dotX: 23.2, dotY: 30.5, labelX: 6, labelY: 46 },
+  { id: 9, side: "left", dotX: 50, dotY: 25.5, labelX: 6, labelY: 59 },
+  { id: 2, side: "top", dotX: 56.8, dotY: 25.7, labelX: 50, labelY: 7 },
+  { id: 1, side: "right", dotX: 78.2, dotY: 15.4, labelX: 94, labelY: 20 },
+  { id: 10, side: "right", dotX: 64.1, dotY: 25.5, labelX: 94, labelY: 38 },
+  { id: 8, side: "right", dotX: 59.1, dotY: 46.7, labelX: 94, labelY: 56 },
 ];
 
 const VIEW2_CALLOUTS: CalloutDef[] = [
-  { id: 5, side: "left", dotX: 42, dotY: 39, labelX: 8, labelY: 32 },
-  { id: 4, side: "left", dotX: 57, dotY: 45, labelX: 8, labelY: 48 },
-  { id: 3, side: "left", dotX: 59, dotY: 56, labelX: 8, labelY: 64 },
+  { id: 5, side: "left", dotX: 26, dotY: 45, labelX: 8, labelY: 32 },
+  { id: 4, side: "left", dotX: 51, dotY: 51, labelX: 8, labelY: 48 },
+  { id: 3, side: "left", dotX: 60, dotY: 66, labelX: 8, labelY: 64 },
 ];
+
+const STAGE_W = 680;
+const STAGE_H = 460;
+const IMG_H = 340;
+
+interface ContentBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// Finds the visible (non-transparent) bounds of a device render as fractions of the image.
+function measureContentBox(img: HTMLImageElement): ContentBox {
+  const full: ContentBox = { x: 0, y: 0, w: 1, h: 1 };
+  try {
+    const scale = Math.min(1, 160 / Math.max(img.naturalWidth, img.naturalHeight, 1));
+    const cw = Math.max(1, Math.round(img.naturalWidth * scale));
+    const ch = Math.max(1, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return full;
+    ctx.drawImage(img, 0, 0, cw, ch);
+    const data = ctx.getImageData(0, 0, cw, ch).data;
+    let minX = cw, minY = ch, maxX = -1, maxY = -1;
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        if (data[(y * cw + x) * 4 + 3] > 28) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) return full;
+    const box = {
+      x: minX / cw,
+      y: minY / ch,
+      w: (maxX - minX + 1) / cw,
+      h: (maxY - minY + 1) / ch,
+    };
+    // A box covering nearly everything means the image has no transparency to measure.
+    return box.w * box.h > 0.97 ? full : box;
+  } catch {
+    return full;
+  }
+}
 
 // Non-linear G HUB scale: 100..4000 takes 70% of track width so esports DPIs (400/800/1600/3200) have crisp spacing
 function dpiToPct(dpi: number): number {
@@ -248,6 +299,21 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
   };
 
   const callouts = viewAngle === "top" ? VIEW1_CALLOUTS : VIEW2_CALLOUTS;
+
+  const [imgMeta, setImgMeta] = useState<{ src: string; nw: number; nh: number; box: ContentBox } | null>(null);
+  const stageGeo = useMemo(() => {
+    if (!imgMeta || imgMeta.src !== imgSrc) return null;
+    const iw = (IMG_H * imgMeta.nw) / imgMeta.nh;
+    const left = (STAGE_W - iw) / 2;
+    const top = (STAGE_H - IMG_H) / 2;
+    const b = imgMeta.box;
+    return {
+      dot: (c: CalloutDef) => ({
+        x: left + (b.x + (c.dotX / 100) * b.w) * iw,
+        y: top + (b.y + (c.dotY / 100) * b.h) * IMG_H,
+      }),
+    };
+  }, [imgMeta, imgSrc]);
 
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-[var(--bg-root)] animate-view-in">
@@ -875,101 +941,128 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
 
             {/* Right Pure Black Stage with Crisp G HUB Callout Lines */}
             <div className="flex-1 flex flex-col items-center justify-center p-6 relative overflow-hidden">
-              <div className="relative w-full max-w-[680px] h-[460px] flex items-center justify-center">
-                {imgSrc && (
-                  <img
-                    src={imgSrc}
-                    alt={device.name}
-                    draggable={false}
-                    className="hero-render relative z-[1] h-[340px] w-auto object-contain select-none pointer-events-none"
-                  />
+              <div
+                className="relative shrink-0 max-w-full"
+                style={{ width: STAGE_W, height: STAGE_H }}
+              >
+                <div className="absolute inset-0 flex items-center justify-center">
+                  {imgSrc && (
+                    <img
+                      key={imgSrc}
+                      src={imgSrc}
+                      alt={device.name}
+                      draggable={false}
+                      onLoad={(e) => {
+                        const el = e.currentTarget;
+                        setImgMeta({
+                          src: imgSrc,
+                          nw: el.naturalWidth || 1,
+                          nh: el.naturalHeight || 1,
+                          box: measureContentBox(el),
+                        });
+                      }}
+                      style={{ height: IMG_H }}
+                      className="hero-render relative z-[1] w-auto object-contain select-none pointer-events-none"
+                    />
+                  )}
+                  <div className="hero-floor" aria-hidden />
+                </div>
+
+                {stageGeo && (
+                  <>
+                    {/* Leader lines drawn in real pixels so they land on the mapped buttons */}
+                    <svg
+                      width={STAGE_W}
+                      height={STAGE_H}
+                      viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}
+                      className="absolute inset-0 pointer-events-none"
+                    >
+                      {callouts.map((c) => {
+                        const mapping = config.buttons.find((b) => b.id === c.id);
+                        if (!mapping) return null;
+                        const p = stageGeo.dot(c);
+                        const ly = (c.labelY / 100) * STAGE_H;
+                        const lx = c.side === "top" ? p.x : (c.labelX / 100) * STAGE_W;
+                        const uy = ly + 13;
+                        const isSel = selectedBtnId === c.id;
+                        const isDisabled = mapping.action === "disabled";
+                        const stroke = isSel
+                          ? "var(--accent)"
+                          : isDisabled
+                          ? "#E61919"
+                          : "rgba(244,244,246,0.4)";
+                        let d: string;
+                        if (c.side === "top") {
+                          d = `M ${p.x} ${ly + 16} L ${p.x} ${p.y}`;
+                        } else if (c.side === "left") {
+                          const ex = Math.max(p.x - 36, lx + 20);
+                          d = `M ${lx} ${uy} L ${ex} ${uy} L ${p.x} ${p.y}`;
+                        } else {
+                          const ex = Math.min(p.x + 36, lx - 20);
+                          d = `M ${lx} ${uy} L ${ex} ${uy} L ${p.x} ${p.y}`;
+                        }
+                        return (
+                          <path
+                            key={c.id}
+                            d={d}
+                            fill="none"
+                            stroke={stroke}
+                            strokeWidth={isSel ? 1.6 : 1.2}
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                            style={{ transition: "stroke 160ms var(--ease-out)" }}
+                          />
+                        );
+                      })}
+                    </svg>
+
+                    {callouts.map((c) => {
+                      const mapping = config.buttons.find((b) => b.id === c.id);
+                      if (!mapping) return null;
+                      const p = stageGeo.dot(c);
+                      const isSel = selectedBtnId === c.id;
+                      const isDisabled = mapping.action === "disabled";
+                      const lx = c.side === "top" ? p.x : (c.labelX / 100) * STAGE_W;
+                      return (
+                        <React.Fragment key={c.id}>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBtnId(c.id)}
+                            style={{ left: p.x, top: p.y }}
+                            className={`callout-dot absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full ${
+                              isSel ? "callout-dot-sel" : isDisabled ? "callout-dot-off" : ""
+                            }`}
+                            aria-label={`Select ${mapping.label}`}
+                            title={mapping.label}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setSelectedBtnId(c.id)}
+                            style={{
+                              left: lx,
+                              top: `${c.labelY}%`,
+                              transform:
+                                c.side === "left"
+                                  ? "translate(0, -50%)"
+                                  : c.side === "right"
+                                  ? "translate(-100%, -50%)"
+                                  : "translate(-50%, -50%)",
+                            }}
+                            className={`absolute px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap ${
+                              isSel
+                                ? "bg-[var(--bg-elevated)] border accent-border text-[var(--fg-primary)]"
+                                : isDisabled
+                                ? "text-[#FF6B6B] hover:bg-[var(--bg-panel)]"
+                                : "text-[var(--fg-primary)] hover:bg-[var(--bg-panel)]"
+                            }`}
+                          >
+                            {formatActionName(mapping.action, macros)}
+                          </button>
+                        </React.Fragment>
+                      );
+                    })}
+                  </>
                 )}
-                <div className="hero-floor" aria-hidden />
-
-                {/* Crisp SVG Callout Leader Lines */}
-                <svg
-                  viewBox="0 0 100 100"
-                  preserveAspectRatio="none"
-                  className="absolute inset-0 w-full h-full pointer-events-none"
-                >
-                  {callouts.map((c) => {
-                    const mapping = config.buttons.find((b) => b.id === c.id);
-                    const isSel = selectedBtnId === c.id;
-                    const isDisabled = mapping?.action === "disabled";
-                    const stroke = isSel
-                      ? "var(--accent)"
-                      : isDisabled
-                      ? "#E61919"
-                      : "rgba(244,244,246,0.45)";
-                    const midX = c.side === "left" ? c.dotX - 8 : c.side === "right" ? c.dotX + 8 : c.dotX;
-                    const d =
-                      c.side === "top"
-                        ? `M ${c.dotX} ${c.dotY} L ${c.labelX} ${c.labelY + 4}`
-                        : `M ${c.dotX} ${c.dotY} L ${midX} ${c.labelY} L ${
-                            c.side === "left" ? c.labelX + 16 : c.labelX - 16
-                          } ${c.labelY}`;
-                    return (
-                      <path
-                        key={c.id}
-                        d={d}
-                        fill="none"
-                        stroke={stroke}
-                        strokeWidth="1.25"
-                        vectorEffect="non-scaling-stroke"
-                        strokeLinejoin="round"
-                        strokeLinecap="round"
-                      />
-                    );
-                  })}
-                </svg>
-
-                {/* Interactive Glowing Target Dots + Labels */}
-                {callouts.map((c) => {
-                  const mapping = config.buttons.find((b) => b.id === c.id);
-                  if (!mapping) return null;
-                  const isSel = selectedBtnId === c.id;
-                  const isDisabled = mapping.action === "disabled";
-                  return (
-                    <React.Fragment key={c.id}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedBtnId(c.id)}
-                        style={{ left: `${c.dotX}%`, top: `${c.dotY}%` }}
-                        className={`absolute -translate-x-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full transition-transform hover:scale-125 ${
-                          isSel
-                            ? "accent-bg ring-4 ring-[var(--accent-soft)] scale-110"
-                            : isDisabled
-                            ? "bg-[#060607] border-2 border-[#E61919]"
-                            : "bg-[#F4F4F6] shadow-[0_0_10px_rgba(255,255,255,0.7)]"
-                        }`}
-                        title={mapping.label}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setSelectedBtnId(c.id)}
-                        style={{
-                          left: `${c.labelX}%`,
-                          top: `${c.labelY}%`,
-                          transform:
-                            c.side === "left"
-                              ? "translate(0, -50%)"
-                              : c.side === "right"
-                              ? "translate(-100%, -50%)"
-                              : "translate(-50%, -50%)",
-                        }}
-                        className={`absolute px-2 py-1 rounded-md text-xs font-medium whitespace-nowrap transition-colors ${
-                          isSel
-                            ? "bg-[var(--bg-elevated)] border accent-border text-[var(--fg-primary)]"
-                            : isDisabled
-                            ? "text-[#FF5555] hover:bg-[var(--bg-panel)]"
-                            : "text-[var(--fg-primary)] hover:bg-[var(--bg-panel)]"
-                        }`}
-                      >
-                        {formatActionName(mapping.action, macros)}
-                      </button>
-                    </React.Fragment>
-                  );
-                })}
               </div>
 
               {/* VIEW 1 / VIEW 2 Pill Toggle (G HUB Signature) */}
