@@ -72,10 +72,11 @@ pub struct DeviceSummary {
     pub vendor: String,
     pub product_id: u16,
     pub vendor_id: u16,
-    pub kind: String, // "mouse" | "keyboard" | "headset"
-    pub backend: String, // "hid++" | "ratbagd" | "demo"
+    pub kind: String, // "mouse" | "keyboard" | "headset" | "microphone" | "camera" | "gamepad"
+    pub backend: String, // "hid++" | "corsair-hid" | "openrazer-hid" | "rivalcfg-hid" | "usb-hid" | "demo"
     pub connected: bool,
     pub wireless: bool,
+    pub recognized: bool,
     pub battery_percent: Option<u8>,
     pub onboard_mode: bool,
     pub active_dpi: u16,
@@ -166,8 +167,28 @@ pub fn default_device_config(device_id: &str, name: &str) -> DeviceConfig {
     }
 }
 
+/// Known non-Logitech exact VID:PID models so generic OEM USB strings get clean model names.
+pub fn known_usb_device(vid: u16, pid: u16) -> Option<(&'static str, &'static str, &'static str, bool)> {
+    // (Display Name, Vendor, kind, wireless)
+    match (vid, pid) {
+        (0x1B1C, 0x0A50) | (0x1B1C, 0x0A51) => Some(("Corsair Void Elite Wireless", "Corsair", "headset", true)),
+        (0x1B1C, 0x0A6B) | (0x1B1C, 0x0A6C) => Some(("Corsair HS80 RGB Wireless", "Corsair", "headset", true)),
+        (0x0C45, 0x8006) => Some(("Tecware Phantom Low Profile", "Tecware", "keyboard", false)),
+        (0x31E3, 0x1310) | (0x31E3, 0x1312) => Some(("Wooting 60HE", "Wooting", "keyboard", false)),
+        (0x31E3, 0x1320) => Some(("Wooting 80HE", "Wooting", "keyboard", false)),
+        (0x054C, 0x0CE6) => Some(("PlayStation DualSense", "Sony", "gamepad", true)),
+        (0x054C, 0x0DF2) => Some(("PlayStation DualSense Edge", "Sony", "gamepad", true)),
+        (0x045E, 0x0B12) | (0x045E, 0x0B13) => Some(("Xbox Wireless Controller", "Microsoft", "gamepad", true)),
+        (0x057E, 0x2009) => Some(("Nintendo Switch Pro Controller", "Nintendo", "gamepad", true)),
+        _ => None,
+    }
+}
+
 /// Enumerate connected Logitech HID++ 2.0 and multi-brand USB HID peripherals via hidapi.
-pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<DeviceSummary> {
+pub fn enumerate_hid_devices(
+    configs: &HashMap<String, DeviceConfig>,
+    overrides: &HashMap<String, crate::profiles::DeviceOverride>,
+) -> Vec<DeviceSummary> {
     let mut found: Vec<DeviceSummary> = Vec::new();
     let mut seen_keys: Vec<(u16, u16)> = Vec::new();
 
@@ -196,10 +217,20 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 continue;
             }
             let prod_raw = info.product_string().unwrap_or("").trim().to_string();
-            // Filter generic/virtual/system sub-interfaces BEFORE marking (vid, pid) as seen
+            // Filter generic/virtual/motherboard/chassis sub-interfaces BEFORE marking (vid, pid) as seen
             if vid != LOGITECH_VID {
                 let low = prod_raw.to_lowercase();
-                if low.is_empty()
+                let is_internal_controller = low.contains("ite device")
+                    || low.contains("aura led")
+                    || low.contains("aura ")
+                    || low.contains("nuvoton")
+                    || low.contains("ene ")
+                    || low.contains("mystic light")
+                    || low.contains("rgb fusion")
+                    || low.contains("lighting controller")
+                    || (vid == 0x0B05 && pid == 0x1866);
+                if is_internal_controller
+                    || low.is_empty()
                     || low == "hid interface"
                     || low == "usb input device"
                     || low.contains("hid-compliant")
@@ -217,7 +248,10 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
             }
             seen_keys.push((vid, pid));
 
-            let vendor_name = known_vendor
+            let known_other = known_usb_device(vid, pid);
+            let vendor_name = known_other
+                .map(|(_, v, _, _)| v)
+                .or(known_vendor)
                 .or_else(|| {
                     info.manufacturer_string()
                         .map(|s| s.trim())
@@ -225,9 +259,12 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 })
                 .unwrap_or("USB Peripheral");
 
-            let (name, kind, wireless) = match known {
-                Some((n, k, w)) => (n.to_string(), k.to_string(), w),
-                None => {
+            let recognized = known.is_some() || known_other.is_some();
+
+            let (mut name, mut kind, wireless) = match (known, known_other) {
+                (Some((n, k, w)), _) => (n.to_string(), k.to_string(), w),
+                (_, Some((n, _, k, w))) => (n.to_string(), k.to_string(), w),
+                (None, None) => {
                     let prod = prod_raw;
                     let lower = prod.to_lowercase();
                     let guessed_kind = if info.usage_page() == 0x0001
@@ -313,6 +350,19 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
             } else {
                 format!("usb-{:04x}-{:04x}", vid, pid)
             };
+
+            if let Some(ov) = overrides.get(&id) {
+                if ov.hidden {
+                    continue;
+                }
+                if let Some(ref cn) = ov.custom_name {
+                    name = cn.clone();
+                }
+                if let Some(ref ck) = ov.custom_kind {
+                    kind = ck.clone();
+                }
+            }
+
             let cfg = configs.get(&id);
             let live_dpi = if vid == LOGITECH_VID && kind == "mouse" {
                 read_hidpp_dpi(pid).ok()
@@ -357,6 +407,7 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 backend: backend_label.into(),
                 connected: true,
                 wireless,
+                recognized,
                 battery_percent,
                 onboard_mode: cfg.map(|c| c.onboard_mode).unwrap_or(true),
                 active_dpi,
@@ -386,6 +437,7 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
             backend: "demo".into(),
             connected: false,
             wireless: false,
+            recognized: true,
             battery_percent: None,
             onboard_mode: cfg.map(|c| c.onboard_mode).unwrap_or(true),
             active_dpi,

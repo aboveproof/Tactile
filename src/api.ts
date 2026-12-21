@@ -79,6 +79,7 @@ export async function listDevices(): Promise<DeviceSummary[]> {
       backend: "demo",
       connected: false,
       wireless: false,
+      recognized: true,
       battery_percent: null,
       onboard_mode: mockConfig.onboard_mode,
       active_dpi: mockConfig.dpi_stages[mockConfig.active_stage] ?? 800,
@@ -87,6 +88,28 @@ export async function listDevices(): Promise<DeviceSummary[]> {
       rgb_color: mockConfig.rgb_color,
     },
   ];
+}
+
+export async function saveDeviceOverride(
+  deviceId: string,
+  customName: string | null,
+  customKind: string | null,
+  hidden: boolean
+): Promise<string> {
+  if (isTauri) {
+    return invoke<string>("save_device_override", {
+      deviceId,
+      customName,
+      customKind,
+      hidden,
+    });
+  }
+  return "Saved customization (preview)";
+}
+
+export async function listOsCameras(): Promise<string[]> {
+  if (isTauri) return invoke<string[]>("list_os_cameras");
+  return [];
 }
 
 export async function getDeviceConfig(deviceId: string, name: string): Promise<DeviceConfig> {

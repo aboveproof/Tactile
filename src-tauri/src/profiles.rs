@@ -137,6 +137,14 @@ impl HeadsetConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct DeviceOverride {
+    pub custom_name: Option<String>,
+    pub custom_kind: Option<String>,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppStore {
     pub active_profile_id: String,
@@ -144,6 +152,8 @@ pub struct AppStore {
     pub device_configs: HashMap<String, DeviceConfig>,
     #[serde(default)]
     pub headset_configs: HashMap<String, HeadsetConfig>,
+    #[serde(default)]
+    pub device_overrides: HashMap<String, DeviceOverride>,
     #[serde(default)]
     pub macros: Vec<MacroRecord>,
     #[serde(default)]
@@ -196,6 +206,7 @@ impl Default for AppStore {
             ],
             device_configs,
             headset_configs: HashMap::new(),
+            device_overrides: HashMap::new(),
             macros: Vec::new(),
             gist_id: None,
             active_input_preset: Some("blue-voice-broadcast".into()),
@@ -241,6 +252,22 @@ impl AppStore {
             }
         }
         self.headset_configs.retain(|k, _| k.len() <= 64);
+        self.device_overrides.retain(|k, _| k.len() <= 64);
+        for ov in self.device_overrides.values_mut() {
+            if let Some(ref mut n) = ov.custom_name {
+                let trimmed: String = n.trim().chars().take(64).collect();
+                if trimmed.is_empty() {
+                    ov.custom_name = None;
+                } else {
+                    *n = trimmed;
+                }
+            }
+            if let Some(ref k) = ov.custom_kind {
+                if !matches!(k.as_str(), "mouse" | "keyboard" | "headset" | "microphone" | "camera" | "gamepad") {
+                    ov.custom_kind = None;
+                }
+            }
+        }
         for hc in self.headset_configs.values_mut() {
             hc.sanitize();
         }

@@ -8,6 +8,7 @@ export interface DeviceSummary {
   backend: "hid++" | "ratbagd" | "demo" | string;
   connected: boolean;
   wireless: boolean;
+  recognized: boolean;
   battery_percent: number | null;
   onboard_mode: boolean;
   active_dpi: number;

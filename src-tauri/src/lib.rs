@@ -25,8 +25,8 @@ use linux_backends::{
 };
 use openrgb::{probe_openrgb, set_openrgb_color, validate_openrgb_target, OpenRgbStatus};
 use profiles::{
-    load_store, save_store, AppSettings, AppStore, HeadsetConfig, MacroRecord, ProfileRecord,
-    TraySettings,
+    load_store, save_store, AppSettings, AppStore, DeviceOverride, HeadsetConfig, MacroRecord,
+    ProfileRecord, TraySettings,
 };
 use razer_hid::{apply_razer_dpi, apply_razer_polling_rate, apply_razer_rgb};
 use steelseries_hid::{
@@ -120,9 +120,91 @@ fn parse_steelseries_pid(device_id: &str) -> Option<u16> {
 
 #[tauri::command]
 fn list_devices(state: State<SharedState>) -> Vec<DeviceSummary> {
-    let configs = state.lock_store().device_configs.clone();
+    let (configs, overrides) = {
+        let store = state.lock_store();
+        (store.device_configs.clone(), store.device_overrides.clone())
+    };
     // Mutex dropped BEFORE blocking USB HID enumeration & live DPI reads
-    enumerate_hid_devices(&configs)
+    enumerate_hid_devices(&configs, &overrides)
+}
+
+#[tauri::command]
+fn save_device_override(
+    device_id: String,
+    custom_name: Option<String>,
+    custom_kind: Option<String>,
+    hidden: bool,
+    state: State<SharedState>,
+) -> Result<String, String> {
+    let id: String = device_id.chars().take(64).collect();
+    let mut store = state.lock_store();
+    if custom_name.is_none() && custom_kind.is_none() && !hidden {
+        store.device_overrides.remove(&id);
+    } else {
+        store.device_overrides.insert(
+            id,
+            DeviceOverride {
+                custom_name,
+                custom_kind,
+                hidden,
+            },
+        );
+    }
+    store.sanitize();
+    save_store(&store)?;
+    Ok("Device customization saved".into())
+}
+
+#[tauri::command]
+fn list_os_cameras() -> Vec<String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let ps = std::path::PathBuf::from(system_root)
+            .join("System32")
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
+        if let Ok(out) = std::process::Command::new(ps)
+            .args([
+                "-NoProfile",
+                "-Command",
+                "Get-CimInstance Win32_PnPEntity | Where-Object { $_.PNPClass -in @('Camera','Image') -and $_.Status -eq 'OK' } | Select-Object -ExpandProperty Name",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        {
+            if out.status.success() {
+                return String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+            }
+        }
+        Vec::new()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let mut names = Vec::new();
+        if let Ok(entries) = std::fs::read_dir("/sys/class/video4linux") {
+            for e in entries.flatten() {
+                if let Ok(n) = std::fs::read_to_string(e.path().join("name")) {
+                    let clean = n.trim().to_string();
+                    if !clean.is_empty() && !names.contains(&clean) {
+                        names.push(clean);
+                    }
+                }
+            }
+        }
+        names
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        Vec::new()
+    }
 }
 
 #[tauri::command]
@@ -570,8 +652,11 @@ fn select_profile(profile_id: String, state: State<SharedState>) -> Result<Strin
     };
 
     // Apply live to connected Logitech mice (after dropping mutex)
-    let configs = state.lock_store().device_configs.clone();
-    for dev in enumerate_hid_devices(&configs) {
+    let (configs, overrides) = {
+        let store = state.lock_store();
+        (store.device_configs.clone(), store.device_overrides.clone())
+    };
+    for dev in enumerate_hid_devices(&configs, &overrides) {
         if let Some(pid) = parse_pid(&dev.id) {
             if let Some(dpi) = selected.locked_dpi {
                 let _ = apply_hidpp_dpi(pid, dpi);
@@ -1192,7 +1277,7 @@ pub fn run() {
                     };
 
                     if let Some(prof) = matched_profile {
-                        let configs = {
+                        let (configs, overrides) = {
                             let mut store = st.lock_store();
                             store.active_profile_id = prof.id.clone();
                             for cfg in store.device_configs.values_mut() {
@@ -1203,9 +1288,9 @@ pub fn run() {
                                 cfg.polling_rate = prof.polling_rate;
                             }
                             let _ = save_store(&store);
-                            store.device_configs.clone()
+                            (store.device_configs.clone(), store.device_overrides.clone())
                         };
-                        for dev in enumerate_hid_devices(&configs) {
+                        for dev in enumerate_hid_devices(&configs, &overrides) {
                             if let Some(pid) = parse_pid(&dev.id) {
                                 if let Some(dpi) = prof.locked_dpi {
                                     let _ = apply_hidpp_dpi(pid, dpi);
@@ -1247,6 +1332,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             list_devices,
+            save_device_override,
+            list_os_cameras,
             get_device_config,
             apply_dpi_config,
             set_polling_rate,

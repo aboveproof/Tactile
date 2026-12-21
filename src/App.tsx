@@ -16,6 +16,7 @@ import {
   importStoreJson,
   installUpdate,
   listDevices,
+  listOsCameras,
   openReleaseUrl,
   pullCloudGist,
   pushCloudGist,
@@ -38,6 +39,7 @@ import { CameraView } from "./components/CameraView";
 import { CommandPalette, type PaletteCommand } from "./components/CommandPalette";
 import { ControllerView } from "./components/ControllerView";
 import { CustomSelect } from "./components/CustomSelect";
+import { DeviceCustomizeModal } from "./components/DeviceCustomizeModal";
 import { HardwareStage } from "./components/HardwareStage";
 import { HeadsetView } from "./components/HeadsetView";
 import { KeyboardView } from "./components/KeyboardView";
@@ -128,6 +130,7 @@ export default function App() {
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [editingDevice, setEditingDevice] = useState<DeviceSummary | null>(null);
   const [deviceFilter, setDeviceFilter] = useState<string>("all");
   const [statusLine, setStatusLine] = useState<string>("READY");
   const [newProfileName, setNewProfileName] = useState("");
@@ -140,7 +143,7 @@ export default function App() {
   };
 
   const refreshAll = async () => {
-    const [devs, [actId, profs], sys, tray, settings, macs, gid] = await Promise.all([
+    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams] = await Promise.all([
       listDevices(),
       getProfiles(),
       getSystemBackends(),
@@ -148,16 +151,23 @@ export default function App() {
       getAppSettings(),
       getMacros(),
       getCloudGistId(),
+      listOsCameras().catch(() => [] as string[]),
     ]);
     const mergedDevices: DeviceSummary[] = [...devs];
 
-    // Discover connected UVC webcams / capture devices (works even with no vendor software)
+    // Discover connected UVC webcams / capture devices with real OS friendly names
     if (typeof navigator !== "undefined" && navigator.mediaDevices?.enumerateDevices) {
       try {
         const mediaList = await navigator.mediaDevices.enumerateDevices();
         const cams = mediaList.filter((d) => d.kind === "videoinput");
         cams.forEach((cam, idx) => {
-          const label = cam.label?.trim() || `USB Camera ${idx + 1}`;
+          const label = cam.label?.trim() || osCams[idx] || `USB Camera ${idx + 1}`;
+          const lower = label.toLowerCase();
+          const recognizedCam =
+            lower.includes("brio") ||
+            lower.includes("c920") ||
+            lower.includes("streamcam") ||
+            lower.includes("facecam");
           if (!mergedDevices.some((d) => d.kind === "camera" && d.name.toLowerCase() === label.toLowerCase())) {
             mergedDevices.push({
               id: `camera-${cam.deviceId || idx}`,
@@ -169,6 +179,7 @@ export default function App() {
               backend: "uvc",
               connected: true,
               wireless: false,
+              recognized: recognizedCam,
               battery_percent: null,
               onboard_mode: false,
               active_dpi: 0,
@@ -200,6 +211,7 @@ export default function App() {
               backend: "gamepad-api",
               connected: true,
               wireless: pad.id.toLowerCase().includes("wireless") || pad.id.toLowerCase().includes("bluetooth"),
+              recognized: false,
               battery_percent: null,
               onboard_mode: false,
               active_dpi: 0,
@@ -649,6 +661,13 @@ export default function App() {
         commands={paletteCommands}
         onClose={() => setPaletteOpen(false)}
       />
+      <DeviceCustomizeModal
+        device={editingDevice}
+        osName={backends?.os ?? "unknown"}
+        onClose={() => setEditingDevice(null)}
+        onSaved={refreshAll}
+        notify={notify}
+      />
       {/* Integrated Frameless Titlebar + Navigation */}
       <header className="h-12 shrink-0 border-b border-[#222226] bg-[#0E0E10] pl-5 flex items-center justify-between select-none">
         <div className="flex items-center h-full">
@@ -767,8 +786,8 @@ export default function App() {
       <main className="flex-1 overflow-y-auto flex flex-col">
         {/* DEVICES INDEX */}
         {nav === "devices" && !selectedDevice && (
-          <div className="flex-1 flex flex-col max-w-6xl w-full mx-auto p-8">
-            <div className="flex items-end justify-between border-b border-[#222226] pb-4 mb-8">
+          <div className="max-w-6xl w-full mx-auto p-8 flex flex-col min-h-full">
+            <div className="shrink-0 flex items-end justify-between border-b border-[#222226] pb-4 mb-6">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96] mb-1">
                   Hardware Inventory
@@ -851,9 +870,9 @@ export default function App() {
                     onClick={() => void openDevice(dev)}
                     className="group bg-[#111113] border border-[#222226] hover:border-[#3E3E48] hover:bg-[#141418] rounded-xl transition-colors p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
                   >
-                    <div className="flex items-start justify-between border-b border-[#222226] pb-3">
-                      <div>
-                        <h2 className="text-base font-semibold tracking-[-0.01em] uppercase">
+                    <div className="flex items-start justify-between gap-2 border-b border-[#222226] pb-3">
+                      <div className="min-w-0">
+                        <h2 className="text-base font-semibold tracking-[-0.01em] uppercase truncate">
                           {dev.name}
                         </h2>
                         <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#8C8C96] mt-1 tabular">
@@ -862,12 +881,24 @@ export default function App() {
                           {dev.connected ? "USB Live" : "Demo"}
                         </p>
                       </div>
-                      <span
-                        className={`inline-block w-2 h-2 mt-1.5 ${
-                          dev.connected ? "bg-[#F2F2F5]" : "bg-[#E61919]"
-                        }`}
-                        title={dev.connected ? "Connected over USB" : "Demo preview"}
-                      />
+                      <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          onClick={() => setEditingDevice(dev)}
+                          title={
+                            dev.recognized
+                              ? "Rename or hide device"
+                              : "Unrecognized device: rename or submit to GitHub"
+                          }
+                          className={`h-6 px-2 rounded font-mono text-[10px] border transition-colors ${
+                            dev.recognized
+                              ? "border-[#26262C] bg-[#0B0B0C] text-[#8C8C96] hover:text-[#F2F2F5] hover:border-[#3E3E48]"
+                              : "border-[#E61919]/60 bg-[#1A0D0E] text-[#F2F2F5] hover:bg-[#E61919]"
+                          }`}
+                        >
+                          {dev.recognized ? "Edit" : "Add / Edit"}
+                        </button>
+                      </div>
                     </div>
 
                     <div className="py-6">

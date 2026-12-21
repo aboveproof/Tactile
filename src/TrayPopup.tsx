@@ -88,14 +88,23 @@ export const TrayPopup: React.FC = () => {
           </p>
           </div>
 
-          {primary && (
-            <img
-              src={resolveDeviceImage(primary.product_id, "top", primary.vendor_id, primary.kind, primary.name)}
-              alt={primary.name}
-              draggable={false}
-              className="h-11 w-auto object-contain opacity-90"
-            />
-          )}
+          {primary && (() => {
+            const thumb = resolveDeviceImage(
+              primary.product_id,
+              "top",
+              primary.vendor_id,
+              primary.kind,
+              primary.name
+            );
+            return thumb ? (
+              <img
+                src={thumb}
+                alt={primary.name}
+                draggable={false}
+                className="h-11 w-auto object-contain opacity-90"
+              />
+            ) : null;
+          })()}
         </div>
 
         {/* Instant Hardware Actions */}

@@ -19,7 +19,6 @@ interface Hotspot {
   code: string;
 }
 
-// Calibrated to official Logitech G502 HERO studio photography (495x960 top, 333x960 side)
 const TOP_HOTSPOTS: Hotspot[] = [
   { id: 0, xPct: 37, yPct: 24, code: "LMB" },
   { id: 1, xPct: 68, yPct: 24, code: "RMB" },
@@ -37,64 +36,77 @@ const SIDE_HOTSPOTS: Hotspot[] = [
   { id: 5, xPct: 41, yPct: 37, code: "DPI" },
 ];
 
+/**
+ * Brand-honest resolver: returns an official product photo ONLY when the vendor or model matches.
+ * Returns null for unrecognized hardware so Tactile renders a neutral technical silhouette instead of a wrong brand.
+ */
 export function resolveDeviceImage(
   productId: number,
   angle: "top" | "side" = "top",
-  vendorId = 0x046d,
+  vendorId = 0,
   kind = "mouse",
   deviceName = ""
-): string {
+): string | null {
   const n = deviceName.toLowerCase();
 
-  // Cameras & webcams
-  if (kind === "camera" || n.includes("webcam") || n.includes("camera") || n.includes("brio") || n.includes("c920") || n.includes("facecam") || n.includes("streamcam")) {
-    if (n.includes("facecam") || vendorId === 0x0fd9) return "/devices/elgato_facecam.png";
-    if (n.includes("streamcam")) return "/devices/logitech_streamcam.png";
-    if (n.includes("c920") || n.includes("c922") || n.includes("c930")) return "/devices/logitech_c920.png";
-    return "/devices/logitech_brio_4k.png";
+  // Cameras: match exact brand only
+  if (kind === "camera") {
+    if (vendorId === 0x0fd9 || n.includes("elgato") || n.includes("facecam")) {
+      return "/devices/elgato_facecam.png";
+    }
+    if (vendorId === 0x046d || n.includes("logitech") || n.includes("logi ")) {
+      if (n.includes("streamcam")) return "/devices/logitech_streamcam.png";
+      if (n.includes("c920") || n.includes("c922") || n.includes("c930")) return "/devices/logitech_c920.png";
+      if (n.includes("brio")) return "/devices/logitech_brio_4k.png";
+    }
+    return null;
   }
 
-  // Stream decks
-  if (n.includes("stream deck") || n.includes("streamdeck")) {
+  // Stream Deck
+  if (vendorId === 0x0fd9 && (n.includes("stream deck") || n.includes("streamdeck"))) {
     return "/devices/elgato_streamdeck.png";
   }
 
-  // Microphones
-  if (kind === "microphone" || n.includes("yeti") || n.includes("wave") || n.includes("quadcast") || n.includes("seiren") || n.includes("microphone") || n.includes("shure") || n.includes("fifine")) {
-    if (n.includes("wave") || vendorId === 0x0fd9) return "/devices/elgato_wave_3.png";
-    if (n.includes("yeti gx") || n.includes("gx")) return "/devices/logitech_yeti_gx.png";
-    return "/devices/blue_yeti.png";
+  // Microphones: match exact brand only
+  if (kind === "microphone") {
+    if (vendorId === 0x0fd9 || n.includes("elgato") || n.includes("wave")) return "/devices/elgato_wave_3.png";
+    if (n.includes("yeti gx")) return "/devices/logitech_yeti_gx.png";
+    if (vendorId === 0xb58e || n.includes("blue yeti") || n.includes("yeti")) return "/devices/blue_yeti.png";
+    return null;
   }
 
-  // Gamepads & controllers
-  if (kind === "gamepad" || n.includes("controller") || n.includes("gamepad") || n.includes("dualsense") || n.includes("xbox") || n.includes("f710") || n.includes("f310")) {
-    if (n.includes("f310") || n.includes("wired")) return "/devices/logitech_f310_gamepad.png";
-    return "/devices/logitech_f710_gamepad.png";
+  // Gamepads: match exact model only
+  if (kind === "gamepad") {
+    if (vendorId === 0x046d && n.includes("f310")) return "/devices/logitech_f310_gamepad.png";
+    if (vendorId === 0x046d && n.includes("f710")) return "/devices/logitech_f710_gamepad.png";
+    return null;
   }
 
   // Corsair exact models
-  if (vendorId === 0x1b1c) {
+  if (vendorId === 0x1b1c || n.includes("corsair")) {
     if (productId === 0x0a50 || productId === 0x0a51 || n.includes("void")) return "/devices/corsair_void_elite.png";
-    if (n.includes("hs80") || n.includes("hs70") || n.includes("virtuoso") || kind === "headset") return "/devices/corsair_hs80.png";
-    if (kind === "keyboard" || n.includes("k70") || n.includes("k65") || n.includes("k100")) return "/devices/corsair_k70.png";
-    if (n.includes("scimitar") || n.includes("mmo")) return "/devices/corsair_scimitar.png";
-    return "/devices/corsair_m65.png";
+    if (n.includes("hs80") || n.includes("hs70") || n.includes("virtuoso")) return "/devices/corsair_hs80.png";
+    if (n.includes("k70") || n.includes("k65") || n.includes("k100")) return "/devices/corsair_k70.png";
+    if (n.includes("scimitar")) return "/devices/corsair_scimitar.png";
+    if (n.includes("m65")) return "/devices/corsair_m65.png";
+    return null;
   }
 
   // Razer exact models
-  if (vendorId === 0x1532) {
-    if (n.includes("basilisk") || n.includes("naga")) return "/devices/razer_basilisk_v3.png";
+  if (vendorId === 0x1532 || n.includes("razer")) {
+    if (n.includes("basilisk")) return "/devices/razer_basilisk_v3.png";
+    return null;
   }
 
-  // Logitech exact models (gaming + office/creator)
-  if (vendorId === 0x046d) {
+  // Logitech exact models (gaming + office)
+  if (vendorId === 0x046d || n.includes("logitech")) {
     if (productId === 0xc08b || productId === 0xc07d || productId === 0xc332 || n.includes("g502 hero")) {
       return angle === "side" ? "/devices/g502_hero_side.png" : "/devices/g502_hero_top.png";
     }
     if (productId === 0xc099 || productId === 0xc545 || n.includes("g502 x")) return "/devices/logitech_g502_x.png";
     if (n.includes("g502")) return "/devices/g502_wireless.png";
     if (productId === 0xc54d || n.includes("superlight 2")) return "/devices/logitech_superlight_2.png";
-    if (productId === 0xc094 || productId === 0xc547 || productId === 0xc539) {
+    if (productId === 0xc094 || productId === 0xc547 || productId === 0xc539 || n.includes("superlight") || n.includes("g pro")) {
       return "/devices/pro_x_wireless_mouse.png";
     }
     if (n.includes("mx master")) return "/devices/logitech_mx_master_3s.png";
@@ -110,7 +122,7 @@ export function resolveDeviceImage(
     if (productId === 0xc33f || n.includes("g815")) return "/devices/g815.png";
     if (n.includes("g915") && n.includes("tkl")) return "/devices/g915_tkl.png";
     if (n.includes("g915")) return "/devices/g915.png";
-    if (n.includes("pro x 60") || n.includes("60")) return "/devices/logitech_pro_x_60.png";
+    if (n.includes("pro x 60")) return "/devices/logitech_pro_x_60.png";
     if (productId === 0xc339 || n.includes("pro keyboard")) return "/devices/pro_keyboard.png";
     if (n.includes("astro") || n.includes("a50")) return "/devices/logitech_astro_a50.png";
     if (n.includes("g733")) return "/devices/g733.png";
@@ -118,60 +130,81 @@ export function resolveDeviceImage(
     if (productId === 0x0aaa || productId === 0x0aba) return "/devices/pro_headset.png";
   }
 
-  // Headsets across all brands
-  if (kind === "headset") {
-    if (n.includes("astro") || n.includes("a50")) return "/devices/logitech_astro_a50.png";
-    if (n.includes("void")) return "/devices/corsair_void_elite.png";
-    if (n.includes("hs80") || n.includes("virtuoso") || n.includes("arctis") || n.includes("steelseries")) {
-      return "/devices/corsair_hs80.png";
-    }
-    if (n.includes("g733") || n.includes("barracuda")) return "/devices/g733.png";
-    if (n.includes("cloud") || n.includes("hyperx") || n.includes("blackshark")) return "/devices/logitech_g_pro_x_2.png";
-    return "/devices/pro_headset.png";
-  }
-
-  // Keyboards across all brands (gaming + office + custom)
-  if (kind === "keyboard") {
-    if (n.includes("60") || n.includes("mini") || n.includes("wooting") || vendorId === 0x31e3) {
-      return "/devices/logitech_pro_x_60.png";
-    }
-    if (n.includes("mx") || n.includes("apple") || n.includes("magic") || n.includes("office") || n.includes("slim")) {
-      return "/devices/logitech_mx_keys.png";
-    }
-    if (n.includes("tkl") || n.includes("65") || n.includes("75") || n.includes("pro") || n.includes("keychron")) {
-      return "/devices/pro_keyboard.png";
-    }
-    if (n.includes("low") || n.includes("air") || n.includes("nuphy")) {
-      return "/devices/g915_tkl.png";
-    }
-    if (n.includes("corsair") || n.includes("k70") || n.includes("k100") || n.includes("blackwidow")) {
-      return "/devices/corsair_k70.png";
-    }
-    return "/devices/g915.png";
-  }
-
-  // Mice by silhouette (MMO / ergonomic / vertical / office / ultralight)
-  if (n.includes("naga") || n.includes("scimitar") || n.includes("mmo")) {
-    return "/devices/corsair_scimitar.png";
-  }
-  if (n.includes("vertical")) return "/devices/logitech_mx_vertical.png";
-  if (n.includes("mx") || n.includes("master") || n.includes("office") || n.includes("ergo")) {
-    return "/devices/logitech_mx_master_3s.png";
-  }
-  if (n.includes("basilisk") || n.includes("g502") || n.includes("dark core") || n.includes("nightsword") || n.includes("ironclaw") || n.includes("kone")) {
-    return "/devices/razer_basilisk_v3.png";
-  }
-  if (n.includes("m65")) return "/devices/corsair_m65.png";
-  if (n.includes("deathadder") || n.includes("ec1") || n.includes("ec2") || n.includes("ec3") || n.includes("dav3") || n.includes("model d") || n.includes("xlite")) {
-    return "/devices/g703.png";
-  }
-  return "/devices/logitech_superlight_2.png";
+  return null;
 }
+
+const NeutralSilhouette: React.FC<{ kind: string }> = ({ kind }) => {
+  if (kind === "keyboard") {
+    return (
+      <svg viewBox="0 0 240 96" className="w-56 h-auto text-[#9A9AA6]" fill="none">
+        <rect x="6" y="10" width="228" height="76" rx="10" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
+        {[22, 38, 54].map((y) => (
+          <g key={y}>
+            {Array.from({ length: 12 }).map((_, i) => (
+              <rect key={i} x={18 + i * 17} y={y} width="13" height="11" rx="2" fill="#1E1E24" stroke="#30303A" strokeWidth="1" />
+            ))}
+          </g>
+        ))}
+        <rect x="64" y="69" width="112" height="10" rx="2" fill="#1E1E24" stroke="#E61919" strokeOpacity="0.65" strokeWidth="1" />
+      </svg>
+    );
+  }
+  if (kind === "camera") {
+    return (
+      <svg viewBox="0 0 180 120" className="w-44 h-auto" fill="none">
+        <rect x="20" y="22" width="140" height="58" rx="14" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
+        <circle cx="90" cy="51" r="20" fill="#0B0B0C" stroke="#3A3A44" strokeWidth="2" />
+        <circle cx="90" cy="51" r="10" fill="#191920" stroke="#E61919" strokeOpacity="0.8" strokeWidth="1.5" />
+        <circle cx="90" cy="51" r="3" fill="#F2F2F5" />
+        <path d="M62 80 L54 104 H126 L118 80" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
+      </svg>
+    );
+  }
+  if (kind === "headset") {
+    return (
+      <svg viewBox="0 0 160 160" className="w-40 h-auto" fill="none">
+        <path d="M32 88 C32 42 52 24 80 24 C108 24 128 42 128 88" stroke="#2E2E36" strokeWidth="7" strokeLinecap="round" />
+        <rect x="20" y="76" width="24" height="52" rx="10" fill="#141418" stroke="#3A3A44" strokeWidth="2" />
+        <rect x="116" y="76" width="24" height="52" rx="10" fill="#141418" stroke="#3A3A44" strokeWidth="2" />
+        <path d="M32 122 C36 140 54 144 74 142" stroke="#E61919" strokeWidth="2.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kind === "microphone") {
+    return (
+      <svg viewBox="0 0 120 160" className="w-28 h-auto" fill="none">
+        <rect x="38" y="18" width="44" height="72" rx="22" fill="#141418" stroke="#3A3A44" strokeWidth="2" />
+        <line x1="46" y1="42" x2="74" y2="42" stroke="#2E2E36" strokeWidth="2" />
+        <line x1="46" y1="54" x2="74" y2="54" stroke="#2E2E36" strokeWidth="2" />
+        <path d="M26 70 C26 98 42 110 60 110 C78 110 94 98 94 70" stroke="#2E2E36" strokeWidth="3" />
+        <line x1="60" y1="110" x2="60" y2="136" stroke="#2E2E36" strokeWidth="3" />
+        <rect x="36" y="136" width="48" height="8" rx="4" fill="#1E1E24" stroke="#E61919" strokeOpacity="0.7" />
+      </svg>
+    );
+  }
+  if (kind === "gamepad") {
+    return (
+      <svg viewBox="0 0 200 130" className="w-48 h-auto" fill="none">
+        <path d="M44 36 H156 C174 36 184 52 186 78 C188 104 172 114 156 106 L136 90 H64 L44 106 C28 114 12 104 14 78 C16 52 26 36 44 36 Z" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
+        <circle cx="62" cy="64" r="12" fill="#0B0B0C" stroke="#3A3A44" strokeWidth="2" />
+        <circle cx="138" cy="64" r="12" fill="#0B0B0C" stroke="#E61919" strokeOpacity="0.8" strokeWidth="2" />
+      </svg>
+    );
+  }
+  // Neutral mouse silhouette
+  return (
+    <svg viewBox="0 0 120 180" className="w-28 h-auto" fill="none">
+      <rect x="22" y="14" width="76" height="152" rx="38" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
+      <line x1="60" y1="14" x2="60" y2="74" stroke="#2E2E36" strokeWidth="2" />
+      <rect x="54" y="34" width="12" height="26" rx="6" fill="#0B0B0C" stroke="#E61919" strokeWidth="1.5" />
+    </svg>
+  );
+};
 
 export const HardwareStage: React.FC<HardwareStageProps> = ({
   deviceName,
   productId,
-  vendorId = 0x046d,
+  vendorId = 0,
   kind = "mouse",
   buttons = [],
   selectedButtonId = null,
@@ -185,26 +218,29 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
 
   if (compact) {
     return (
-      <div className="relative flex items-center justify-center h-64 w-full select-none">
-        <img
-          src={imgSrc}
-          alt={deviceName}
-          draggable={false}
-          className={`${
-            kind === "keyboard"
-              ? "w-64 h-auto"
-              : kind === "headset"
-              ? "h-48 w-auto"
-              : "h-56 w-auto"
-          } object-contain transition-transform duration-200 ease-out group-hover:scale-[1.03]`}
-        />
+      <div className="relative flex items-center justify-center h-56 w-full select-none">
+        {imgSrc ? (
+          <img
+            src={imgSrc}
+            alt={deviceName}
+            draggable={false}
+            className={`${
+              kind === "keyboard"
+                ? "w-64 h-auto"
+                : kind === "headset"
+                ? "h-48 w-auto"
+                : "h-52 w-auto"
+            } object-contain transition-transform duration-200 ease-out group-hover:scale-[1.03]`}
+          />
+        ) : (
+          <NeutralSilhouette kind={kind} />
+        )}
       </div>
     );
   }
 
   return (
     <div className="relative flex flex-col items-center justify-between h-full w-full select-none">
-      {/* Angle Toggle Bar */}
       <div className="w-full flex items-center justify-between border-b border-[#222226] pb-3 mb-4">
         <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
           VIEW / {angle === "top" ? "TOP ELEVATION" : "LEFT PROFILE"}
@@ -237,14 +273,17 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
         )}
       </div>
 
-      {/* Real Product Photo + Precision Callout Markers */}
-      <div className="relative inline-flex items-center justify-center my-2">
-        <img
-          src={imgSrc}
-          alt={deviceName}
-          draggable={false}
-          className="h-[430px] w-auto object-contain block"
-        />
+      <div className="relative inline-flex items-center justify-center my-2 min-h-[320px]">
+        {imgSrc ? (
+          <img
+            src={imgSrc}
+            alt={deviceName}
+            draggable={false}
+            className="h-[430px] w-auto object-contain block"
+          />
+        ) : (
+          <NeutralSilhouette kind={kind} />
+        )}
 
         {isG502 &&
           onSelectButton &&
@@ -273,9 +312,8 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
           })}
       </div>
 
-      {/* Blueprint Legend */}
       <div className="w-full flex items-center justify-between pt-3 mt-4 border-t border-[#222226] font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96]">
-        <span>CLICK MARKER TO REBIND</span>
+        <span>{isG502 ? "CLICK MARKER TO REBIND" : "SELECT CONTROL ON RIGHT"}</span>
         <span className="flex items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block w-2 h-2 rounded-full bg-[#F2F2F5]" /> ACTIVE
