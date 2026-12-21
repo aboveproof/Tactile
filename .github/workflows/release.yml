@@ -16,7 +16,64 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  prepare-release:
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build changelog and publish release notes
+        id: meta
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+
+          PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)
+          if [ -n "$PREV_TAG" ]; then
+            CHANGES=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)" -n 30)
+          else
+            CHANGES=$(git log --no-merges --pretty=format:"- %s (\`%h\`)" -n 20)
+          fi
+
+          if [ -z "$CHANGES" ]; then
+            CHANGES="- Rebuild installers from commit \`$(git rev-parse --short HEAD)\`"
+          fi
+
+          cat <<EOF > release-notes.md
+          ## Tactile v${VERSION}
+
+          Open-source control hub for gaming mice, keyboards, headsets, webcams, and gamepads on Windows, Linux, and macOS.
+
+          ### Changes
+          ${CHANGES}
+
+          ### Downloads
+          | Platform | File | Setup note |
+          | :--- | :--- | :--- |
+          | Windows x64 | \`Tactile_${VERSION}_x64-setup.exe\`, \`.msi\` | Run the setup file. Close Logitech G HUB if you want Tactile to own HID++ writes. |
+          | Linux x64 | \`Tactile_${VERSION}_amd64.AppImage\`, \`.deb\` | Copy \`linux/99-tactile.rules\` into \`/etc/udev/rules.d/\` once for non-root USB access. |
+          | macOS | \`Tactile_${VERSION}_*.dmg\` | Open the DMG and drag \`Tactile.app\` into Applications. |
+
+          ### Update from inside Tactile
+          Open **Settings -> Version & Updates** and click **Install v${VERSION}**. Tactile downloads the installer for your OS and starts it.
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Tactile v${VERSION}" --notes-file release-notes.md
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Tactile v${VERSION}" --notes-file release-notes.md
+          fi
+
   publish-tauri:
+    needs: prepare-release
     strategy:
       fail-fast: false
       matrix:
@@ -51,21 +108,13 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build and publish release binaries
+      - name: Build and attach installers to release
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: v__VERSION__
-          releaseName: "Tactile v__VERSION__"
-          releaseBody: |
-            ## Tactile v__VERSION__
-            Open-source, cross-platform peripheral & audio control hub for Linux, Windows, and macOS.
-
-            ### Downloads
-            - **Windows:** `.exe` (NSIS Setup) or `.msi`
-            - **Linux:** `.AppImage` or `.deb` (see `docs/LINUX_SETUP.md` for non-root USB udev rules)
-            - **macOS:** `.dmg`
+          tagName: ${{ needs.prepare-release.outputs.tag_name }}
+          releaseName: "Tactile v${{ needs.prepare-release.outputs.version }}"
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
