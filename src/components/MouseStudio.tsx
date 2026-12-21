@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type { DeviceConfig, DeviceSummary, MacroRecord, OsMouseSettings } from "../types";
 import { resolveDeviceImage } from "./HardwareStage";
 import {
@@ -150,6 +150,60 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
   const [draftDebounce, setDraftDebounce] = useState<number | null>(null);
   const [draftOsSpeed, setDraftOsSpeed] = useState<number | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [rulerDraft, setRulerDraftState] = useState<{ idx: number; dpi: number } | null>(null);
+  const rulerDraftRef = useRef<{ idx: number; dpi: number } | null>(null);
+  const wheelTimer = useRef<number | undefined>(undefined);
+  const dragIdx = useRef<number | null>(null);
+  const latest = useRef({ config, dpiStep, onDpiStagesChange });
+  latest.current = { config, dpiStep, onDpiStagesChange };
+
+  const setRulerDraft = (d: { idx: number; dpi: number } | null) => {
+    rulerDraftRef.current = d;
+    setRulerDraftState(d);
+  };
+
+  // Writes the in-progress ruler value to hardware once the user stops scrolling or releases a drag.
+  const commitRuler = () => {
+    window.clearTimeout(wheelTimer.current);
+    const d = rulerDraftRef.current;
+    if (!d) return;
+    setRulerDraft(null);
+    const { config: c, onDpiStagesChange: cb } = latest.current;
+    if (d.idx < 0 || d.idx >= c.dpi_stages.length) return;
+    const next = [...c.dpi_stages];
+    next[d.idx] = d.dpi;
+    cb(next, d.idx);
+  };
+
+  const nudgeDpi = (delta: number, idx?: number) => {
+    const { config: c } = latest.current;
+    const target = idx ?? rulerDraftRef.current?.idx ?? c.active_stage;
+    const base = rulerDraftRef.current?.idx === target ? rulerDraftRef.current.dpi : c.dpi_stages[target] ?? 800;
+    const next = Math.max(100, Math.min(25600, base + delta));
+    setRulerDraft({ idx: target, dpi: next });
+    window.clearTimeout(wheelTimer.current);
+    wheelTimer.current = window.setTimeout(commitRuler, 260);
+  };
+
+  // Native non-passive listener so the mouse wheel changes DPI instead of scrolling the page.
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if ((e.target as HTMLElement | null)?.closest("input,textarea")) return;
+      e.preventDefault();
+      if (e.deltaY === 0) return;
+      const step = Math.max(50, latest.current.dpiStep || 50) * (e.shiftKey ? 10 : 1);
+      nudgeDpi(e.deltaY < 0 ? step : -step);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      window.clearTimeout(wheelTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
 
   const imgSrc =
     device.custom_image ||
@@ -315,8 +369,9 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     DPI Speeds
                   </p>
                   <div className="flex flex-wrap items-center gap-3.5">
-                    {config.dpi_stages.map((dpi, idx) => {
-                      const active = config.active_stage === idx;
+                    {config.dpi_stages.map((stageDpi, idx) => {
+                      const dpi = rulerDraft?.idx === idx ? rulerDraft.dpi : stageDpi;
+                      const active = config.active_stage === idx || rulerDraft?.idx === idx;
                       return (
                         <button
                           key={idx}
@@ -525,17 +580,27 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     <span>DPI SHIFT SPEED ({sniperDpi} DPI)</span>
                   </div>
                   <p className="text-xs text-[var(--fg-muted)]">
-                    Click a DPI number to type an exact value. Click anywhere on the track to add a stage.
+                    Scroll over the ruler to change the active stage (hold Shift for 10x steps). Drag a knob, click a number to type a value, or click the track to add a stage.
                   </p>
                 </div>
 
                 {/* Interactive Horizontal Multi-Stage DPI Track */}
-                <div className="pt-12 pb-8 px-4 select-none">
+                <div ref={stageRef} className="dpi-stage pt-16 pb-12 px-6 select-none rounded-2xl">
                   <div
                     ref={trackRef}
                     onClick={handleTrackClick}
-                    className="relative h-1.5 w-full bg-[#24242C] rounded-full cursor-crosshair"
+                    className="dpi-track relative h-2 w-full rounded-full cursor-crosshair"
                   >
+                    <div
+                      className="dpi-fill absolute inset-y-0 left-0 rounded-full pointer-events-none"
+                      style={{
+                        width: `${dpiToPct(
+                          rulerDraft?.idx === config.active_stage
+                            ? rulerDraft.dpi
+                            : config.dpi_stages[config.active_stage] ?? 800
+                        )}%`,
+                      }}
+                    />
                     {/* Tick marks */}
                     {[100, 1000, 2000, 3000, 4000, 14800, 25600].map((tick) => (
                       <div
@@ -551,8 +616,9 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     ))}
 
                     {/* Stage Dots & Floating Editable Numbers */}
-                    {config.dpi_stages.map((dpi, idx) => {
-                      const active = config.active_stage === idx;
+                    {config.dpi_stages.map((stageDpi, idx) => {
+                      const dpi = rulerDraft?.idx === idx ? rulerDraft.dpi : stageDpi;
+                      const active = config.active_stage === idx || rulerDraft?.idx === idx;
                       const pct = dpiToPct(dpi);
                       return (
                         <div
@@ -596,12 +662,44 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
 
                           <button
                             type="button"
-                            onClick={() => onDpiStagesChange(config.dpi_stages, idx)}
-                            title={`Activate ${dpi} DPI`}
-                            className={`w-4 h-4 transition-transform hover:scale-125 ${
-                              active
-                                ? "rotate-45 bg-[#F59E0B] border-2 border-[#060607] shadow-[0_0_12px_rgba(245,158,11,0.5)]"
-                                : "rounded-full bg-[var(--fg-primary)] border-2 border-[#060607]"
+                            title={`${dpi} DPI. Drag, scroll, or use arrow keys to adjust`}
+                            aria-label={`DPI stage ${idx + 1}: ${dpi}`}
+                            onPointerDown={(e) => {
+                              if (e.button !== 0) return;
+                              e.currentTarget.setPointerCapture(e.pointerId);
+                              dragIdx.current = idx;
+                              setRulerDraft({ idx, dpi: stageDpi });
+                            }}
+                            onPointerMove={(e) => {
+                              if (dragIdx.current !== idx || !trackRef.current) return;
+                              const rect = trackRef.current.getBoundingClientRect();
+                              const pct = ((e.clientX - rect.left) / rect.width) * 100;
+                              setRulerDraft({ idx, dpi: pctToDpi(pct, dpiStep) });
+                            }}
+                            onPointerUp={() => {
+                              if (dragIdx.current !== idx) return;
+                              dragIdx.current = null;
+                              commitRuler();
+                            }}
+                            onPointerCancel={() => {
+                              dragIdx.current = null;
+                              setRulerDraft(null);
+                            }}
+                            onKeyDown={(e) => {
+                              const step = Math.max(50, dpiStep || 50) * (e.shiftKey ? 10 : 1);
+                              if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                                e.preventDefault();
+                                nudgeDpi(step, idx);
+                              } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                                e.preventDefault();
+                                nudgeDpi(-step, idx);
+                              } else if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onDpiStagesChange(config.dpi_stages, idx);
+                              }
+                            }}
+                            className={`dpi-knob touch-none cursor-grab active:cursor-grabbing ${
+                              active ? "dpi-knob-active rotate-45" : "rounded-full"
                             }`}
                           />
 
@@ -745,7 +843,7 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                 </div>
               )}
 
-              <div className="flex-1 overflow-y-auto divide-y divide-[var(--border-hairline)]/60 pr-1">
+              <div className="flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
                 {filteredCommands.map((cmd) => {
                   const isAssigned = selectedBtn?.action === cmd.value;
                   return (
@@ -783,9 +881,10 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     src={imgSrc}
                     alt={device.name}
                     draggable={false}
-                    className="h-[340px] w-auto object-contain select-none pointer-events-none"
+                    className="hero-render relative z-[1] h-[340px] w-auto object-contain select-none pointer-events-none"
                   />
                 )}
+                <div className="hero-floor" aria-hidden />
 
                 {/* Crisp SVG Callout Leader Lines */}
                 <svg
@@ -809,7 +908,18 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                         : `M ${c.dotX} ${c.dotY} L ${midX} ${c.labelY} L ${
                             c.side === "left" ? c.labelX + 16 : c.labelX - 16
                           } ${c.labelY}`;
-                    return <path key={c.id} d={d} fill="none" stroke={stroke} strokeWidth="0.28" />;
+                    return (
+                      <path
+                        key={c.id}
+                        d={d}
+                        fill="none"
+                        stroke={stroke}
+                        strokeWidth="1.25"
+                        vectorEffect="non-scaling-stroke"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    );
                   })}
                 </svg>
 
