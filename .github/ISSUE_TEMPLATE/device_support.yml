@@ -1,0 +1,61 @@
+name: Device Support Request
+description: Request official model recognition, studio art, or live USB HID control for a peripheral.
+title: "[Device]: "
+labels: ["hardware"]
+body:
+  - type: input
+    id: model
+    attributes:
+      label: Brand and Exact Model Name
+      placeholder: "e.g. Tecware Phantom Low Profile, Razer Viper V3 Pro, Logitech C920"
+    validations:
+      required: true
+
+  - type: input
+    id: vidpid
+    attributes:
+      label: USB VID:PID
+      description: Shown under the device name on its Tactile card (format XXXX:XXXX).
+      placeholder: "e.g. 0C45:8006"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Device Type
+      options:
+        - Mouse
+        - Keyboard
+        - Headset
+        - Microphone
+        - Camera / Webcam
+        - Gamepad / Controller
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: requested
+    attributes:
+      label: Requested Support
+      options:
+        - label: Recognized model name
+        - label: Official product photo
+        - label: Live hardware writes (DPI, polling rate, RGB, battery, or sidetone)
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Extra Notes or USB Packet Capture (optional)
+      description: Link an open-source protocol repo (OpenRazer, libratbag, HeadsetControl) or attach a Wireshark/USBPcap capture if available.

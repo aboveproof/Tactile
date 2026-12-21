@@ -21,6 +21,7 @@ jobs:
     outputs:
       tag_name: ${{ steps.meta.outputs.tag_name }}
       version: ${{ steps.meta.outputs.version }}
+      release_title: ${{ steps.meta.outputs.release_title }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,9 +33,18 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          MAJOR=$(echo "$VERSION" | cut -d. -f1)
           TAG="v${VERSION}"
+          if [ "$MAJOR" -lt 1 ]; then
+            TITLE="Tactile v${VERSION} (Beta)"
+            STAGE_LINE="> **Beta release:** Versions below \`v1.0.0\` are active beta builds. Report bugs or hardware IDs using the [Issue templates](https://github.com/aboveproof/Tactile/issues/new/choose)."
+          else
+            TITLE="Tactile v${VERSION}"
+            STAGE_LINE=""
+          fi
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_title=${TITLE}" >> "$GITHUB_OUTPUT"
 
           PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)
           if [ -n "$PREV_TAG" ]; then
@@ -48,7 +58,9 @@ jobs:
           fi
 
           cat <<EOF > release-notes.md
-          ## Tactile v${VERSION}
+          ## ${TITLE}
+
+          ${STAGE_LINE}
 
           Open-source control hub for gaming mice, keyboards, headsets, webcams, and gamepads on Windows, Linux, and macOS.
 
@@ -63,13 +75,13 @@ jobs:
           | macOS | \`Tactile_${VERSION}_*.dmg\` | Open the DMG and drag \`Tactile.app\` into Applications. |
 
           ### Update from inside Tactile
-          Open **Settings -> Version & Updates** and click **Install v${VERSION}**. Tactile downloads the installer for your OS and starts it.
+          Open **Settings -> Version & Updates** and click **Install v${VERSION}**. Tactile downloads the installer for your OS, runs it, and relaunches.
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Tactile v${VERSION}" --notes-file release-notes.md
+            gh release edit "$TAG" --title "${TITLE}" --notes-file release-notes.md
           else
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "Tactile v${VERSION}" --notes-file release-notes.md
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "${TITLE}" --notes-file release-notes.md
           fi
 
   publish-tauri:
@@ -114,7 +126,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ needs.prepare-release.outputs.tag_name }}
-          releaseName: "Tactile v${{ needs.prepare-release.outputs.version }}"
+          releaseName: ${{ needs.prepare-release.outputs.release_title }}
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}

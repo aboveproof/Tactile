@@ -1,0 +1,32 @@
+name: Feature Request
+description: Propose a new feature, studio, or protocol integration for Tactile.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to Solve
+      description: Describe the workflow or hardware task Tactile does not cover yet.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe how you expect the control or workflow to behave.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platforms
+      options:
+        - All (Windows, Linux, macOS)
+        - Linux only
+        - Windows only
+        - macOS only
+    validations:
+      required: true

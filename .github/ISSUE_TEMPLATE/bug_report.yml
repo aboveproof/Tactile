@@ -1,0 +1,61 @@
+name: Bug Report
+description: Report a crash, broken control, or unexpected behavior in Tactile.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Open **Settings -> Copy Diagnostics** in Tactile and paste the block below so we can reproduce your setup.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11 / 10
+        - Linux (Wayland)
+        - Linux (X11)
+        - macOS
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Tactile Version
+      placeholder: "e.g. v0.2.1 (Beta)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics Output (Settings -> Copy Diagnostics)
+      placeholder: Paste the Markdown block from Copy Diagnostics here.
+      render: markdown
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: List the exact clicks or inputs that trigger the problem.
+      placeholder: |
+        1. Plug in ...
+        2. Open ...
+        3. Click ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs Actual Result
+      placeholder: State what should have happened and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or Logs (optional)
+      description: Drag screenshots or terminal logs here.

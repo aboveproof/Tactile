@@ -92,7 +92,7 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
 
 const POLLING_RATES = [125, 250, 500, 1000];
 const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.2.1";
 
 export default function App() {
   const [nav, setNav] = useState<NavTab>("devices");
@@ -681,7 +681,7 @@ export default function App() {
       id: "act-updates",
       group: "Action",
       label: "Check for Updates",
-      hint: `v${updateInfo?.current_version ?? "0.2.0"}`,
+      hint: `v${updateInfo?.current_version ?? APP_VERSION}`,
       run: () => void handleCheckUpdates(false),
     },
     ...(
@@ -2251,7 +2251,7 @@ export default function App() {
                 : `Install v${updateInfo.latest_version}`}
             </button>
           )}
-          <span>Tactile v{updateInfo?.current_version ?? "0.2.0"} · GPL-3.0</span>
+          <span>Tactile v{updateInfo?.current_version ?? APP_VERSION} · GPL-3.0</span>
         </div>
       </footer>
     </div>
