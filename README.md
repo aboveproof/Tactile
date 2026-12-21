@@ -11,7 +11,7 @@
 
 <p>
   <a href="https://github.com/aboveproof/Tactile/actions"><img src="https://img.shields.io/github/actions/workflow/status/aboveproof/Tactile/ci.yml?style=flat-square&color=161619&labelColor=0b0b0c&label=build" alt="Build status" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-E61919?style=flat-square&labelColor=0b0b0c" alt="MIT license" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-E61919?style=flat-square&labelColor=0b0b0c" alt="GPL-3.0 license" /></a>
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-ececef?style=flat-square&labelColor=0b0b0c" alt="Platforms" />
   <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Tauri%20v2%20%2B%20React-161619?style=flat-square&labelColor=0b0b0c" alt="Stack" />
 </p>
@@ -117,4 +117,4 @@ Build an installer with `pnpm tauri build`. Output lands in `src-tauri/target/re
 
 ## License
 
-Tactile uses the [MIT License](LICENSE). Product names and vendor IDs belong to their owners and appear only to identify compatible hardware.
+Tactile uses the [GNU General Public License v3.0](LICENSE). Forks and modified builds must remain open source under GPL-3.0 with credit intact. Product names and vendor IDs belong to their owners and appear only to identify compatible hardware.

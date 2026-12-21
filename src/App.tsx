@@ -2154,7 +2154,7 @@ export default function App() {
                 : `Install v${updateInfo.latest_version}`}
             </button>
           )}
-          <span>Tactile v{updateInfo?.current_version ?? "0.2.0"} · MIT</span>
+          <span>Tactile v{updateInfo?.current_version ?? "0.2.0"} · GPL-3.0</span>
         </div>
       </footer>
     </div>

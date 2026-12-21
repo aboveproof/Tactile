@@ -3,7 +3,7 @@ name = "tactile"
 version = "0.2.0"
 description = "Open-source cross-platform peripheral & audio hub for Linux, Windows, and macOS"
 authors = ["Tactile Contributors"]
-license = "MIT"
+license = "GPL-3.0-only"
 edition = "2021"
 
 [lib]
