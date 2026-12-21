@@ -60,20 +60,22 @@ GitHub Actions builds installers on every push and publishes them on the [Releas
 
 ## What works today
 
-Tactile talks to hardware directly. This table lists what is live and what is saved only.
+Tactile talks to hardware over USB HID, TCP, and Linux daemons. This table lists what writes to hardware and what stays local.
 
 | Area | Status |
 | :--- | :--- |
 | Logitech mice: DPI, polling rate, button disable and remap, onboard mode, RGB | Live over HID++ 2.0. Tested on a G502 HERO. |
-| Profiles, per-device settings, JSON export and import | Live. |
+| Corsair Void Elite Wireless headset: battery %, charging state, mic boom state, sidetone, earcup LEDs, voice prompts | Live over Corsair USB HID (`1B1C:0A50`/`0A51`). Tested on a Void Elite Wireless. |
+| Razer, SteelSeries, Glorious, Corsair, ASUS ROG, Roccat mice | Live DPI, polling rate, and LED writes on Linux through `libratbag` (`ratbagctl`). Detected and profile-saved on Windows and macOS. |
+| OpenRGB bridge | Live controller discovery, per-device color control, and full-rig color sync over the OpenRGB TCP SDK. |
+| Game and app auto-profile switching | Live on Windows (Win32 foreground process) and Linux (Hyprland and X11). Matches `Process Match` in Profiles. |
+| Macro recorder and sequencer | Live keystroke capture with millisecond delays, playback modes (`once`, `repeat`, `toggle`), and mouse button bindings. |
+| Cloud profile sync | Live zero-account sync through your own private GitHub Gist. Your token stays in memory and never touches disk. |
 | Polling rate tester, switch bounce tester, eDPI converter | Live, no hardware access needed. |
-| System tray flyout, launch at login, update check | Live. |
-| Linux audio presets through EasyEffects and PipeWire | Live on Linux when EasyEffects is installed. |
-| OpenRGB bridge | Detects a running OpenRGB SDK server. Color control is not wired yet. |
-| Corsair, Razer, SteelSeries, and other brands | Detected and shown with product photos. Settings are saved to a profile. Writing them to firmware needs each vendor's protocol, which is not implemented. |
-| Headset page (EQ, sidetone, mic, lighting) | Saves to your profile. It does not change headset firmware yet. |
+| System tray flyout, launch at login, GitHub Releases update check | Live on Windows, Linux, and macOS. |
+| Headset 5-band EQ, noise gate, and virtual surround | Live on Linux through PipeWire and EasyEffects. Saved to profile on Windows and macOS. |
 
-Tactile does not clone every G HUB or iCUE feature. Game-specific lighting effects, macro recording, and cloud profiles are out of scope for now. Pull requests that add vendor protocols are welcome.
+Corsair hardware EQ curves and Windows-only Razer/SteelSeries USB writes need vendor-specific USB packet captures. Pull requests that add vendor HID protocols are welcome.
 
 ## Build from source
 
@@ -96,7 +98,7 @@ Build an installer with `pnpm tauri build`. Output lands in `src-tauri/target/re
 
 | Keys | Action |
 | :--- | :--- |
-| `Ctrl+1` to `Ctrl+6` | Devices, Profiles, Tools, Audio, OpenRGB, Settings |
+| `Ctrl+1` to `Ctrl+7` | Devices, Profiles, Macros, Tools, Audio, OpenRGB, Settings |
 | `Ctrl+R` | Rescan USB devices |
 | `Esc` | Close the open device |
 

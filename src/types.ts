@@ -103,6 +103,42 @@ export interface HeadsetConfig {
   lighting_mode: string;
   lighting_color: string;
   auto_off_minutes: number;
+  voice_prompts: boolean;
+}
+
+export interface HeadsetActionResult {
+  ok: boolean;
+  message: string;
+  hardware_applied: boolean;
+  config: HeadsetConfig;
+}
+
+export interface CorsairHeadsetTelemetry {
+  connected: boolean;
+  battery_percent: number | null;
+  charging: boolean;
+  mic_up: boolean;
+  raw_status: string;
+}
+
+export interface MacroStep {
+  kind: "key_down" | "key_up" | "delay" | string;
+  key: string;
+  delay_ms: number;
+}
+
+export interface MacroRecord {
+  id: string;
+  name: string;
+  mode: "once" | "repeat" | "toggle" | string;
+  steps: MacroStep[];
+}
+
+export interface OpenRgbController {
+  index: number;
+  name: string;
+  device_type: string;
+  led_count: number;
 }
 
 export interface UpdateInfo {
@@ -120,6 +156,12 @@ export interface SystemBackends {
   os: string;
   hidpp_ready: boolean;
   ratbag: { available: boolean; devices: string[] };
-  openrgb: { connected: boolean; endpoint: string; controller_count: number; message: string };
+  openrgb: {
+    connected: boolean;
+    endpoint: string;
+    controller_count: number;
+    controllers: OpenRgbController[];
+    message: string;
+  };
   audio: AudioStatus;
 }

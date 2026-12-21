@@ -1,21 +1,30 @@
+mod corsair_headset;
+mod gist_sync;
 mod hid_backend;
 mod linux_backends;
 mod openrgb;
 mod profiles;
 mod updater;
+mod window_watcher;
 
+use corsair_headset::{
+    apply_corsair_void_led, apply_corsair_void_sidetone, apply_corsair_void_voice_prompts,
+    read_corsair_void_battery, CorsairHeadsetTelemetry,
+};
+use gist_sync::{pull_from_gist, push_to_gist};
 use hid_backend::{
     apply_hidpp_button_remap, apply_hidpp_dpi, apply_hidpp_onboard_mode, apply_hidpp_polling_rate,
     apply_hidpp_rgb, default_device_config, enumerate_hid_devices, parse_hex_rgb, DeviceConfig,
     DeviceSummary,
 };
 use linux_backends::{
-    apply_easyeffects_preset, builtin_audio_presets, get_audio_status, get_ratbag_status,
-    AudioStatus, RatbagStatus,
+    apply_easyeffects_preset, apply_ratbag_dpi, apply_ratbag_led, apply_ratbag_rate,
+    builtin_audio_presets, get_audio_status, get_ratbag_status, AudioStatus, RatbagStatus,
 };
-use openrgb::{probe_openrgb, validate_openrgb_target, OpenRgbStatus};
+use openrgb::{probe_openrgb, set_openrgb_color, validate_openrgb_target, OpenRgbStatus};
 use profiles::{
-    load_store, save_store, AppSettings, AppStore, HeadsetConfig, ProfileRecord, TraySettings,
+    load_store, save_store, AppSettings, AppStore, HeadsetConfig, MacroRecord, ProfileRecord,
+    TraySettings,
 };
 use updater::{check_for_updates, open_tactile_url, UpdateInfo};
 use serde::Serialize;
@@ -63,6 +72,14 @@ struct ActionResult {
 }
 
 #[derive(Debug, Serialize)]
+struct HeadsetActionResult {
+    ok: bool,
+    message: String,
+    hardware_applied: bool,
+    config: HeadsetConfig,
+}
+
+#[derive(Debug, Serialize)]
 struct SystemBackends {
     os: String,
     hidpp_ready: bool,
@@ -74,6 +91,12 @@ struct SystemBackends {
 fn parse_pid(device_id: &str) -> Option<u16> {
     device_id
         .strip_prefix("logitech-")
+        .and_then(|hex| u16::from_str_radix(hex, 16).ok())
+}
+
+fn parse_corsair_pid(device_id: &str) -> Option<u16> {
+    device_id
+        .strip_prefix("usb-1b1c-")
         .and_then(|hex| u16::from_str_radix(hex, 16).ok())
 }
 
@@ -126,7 +149,7 @@ fn apply_dpi_config(
         cloned
     };
 
-    // Perform HID++ USB write after dropping mutex
+    // Perform HID++ USB write after dropping mutex, or fall back to libratbag on Linux
     if let Some(pid) = parse_pid(&device_id) {
         match apply_hidpp_dpi(pid, target_dpi) {
             Ok(msg) => ActionResult {
@@ -141,6 +164,13 @@ fn apply_dpi_config(
                 hardware_applied: false,
                 config: Some(updated),
             },
+        }
+    } else if let Ok(msg) = apply_ratbag_dpi(&updated.name, target_dpi) {
+        ActionResult {
+            ok: true,
+            message: msg,
+            hardware_applied: true,
+            config: Some(updated),
         }
     } else {
         ActionResult {
@@ -190,6 +220,13 @@ fn set_polling_rate(device_id: String, polling_rate: u16, state: State<SharedSta
                 config: Some(updated),
             },
         }
+    } else if let Ok(msg) = apply_ratbag_rate(&updated.name, polling_rate) {
+        ActionResult {
+            ok: true,
+            message: msg,
+            hardware_applied: true,
+            config: Some(updated),
+        }
     } else {
         ActionResult {
             ok: true,
@@ -207,7 +244,18 @@ fn set_button_mapping(
     action: String,
     state: State<SharedState>,
 ) -> ActionResult {
-    if !ALLOWED_ACTIONS.contains(&action.as_str()) {
+    let is_valid_macro = action
+        .strip_prefix("macro:")
+        .map(|mid| {
+            !mid.is_empty()
+                && mid.len() <= 48
+                && mid
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        .unwrap_or(false);
+
+    if !ALLOWED_ACTIONS.contains(&action.as_str()) && !is_valid_macro {
         return ActionResult {
             ok: false,
             message: format!("Unsupported button action: {}", action),
@@ -362,6 +410,13 @@ fn set_rgb_config(
                 hardware_applied: false,
                 config: Some(updated),
             },
+        }
+    } else if let Ok(msg) = apply_ratbag_led(&updated.name, enabled, &color) {
+        ActionResult {
+            ok: true,
+            message: msg,
+            hardware_applied: true,
+            config: Some(updated),
         }
     } else {
         ActionResult {
@@ -653,6 +708,13 @@ fn open_main_tab(tab: String, app: tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn get_corsair_telemetry(device_id: String) -> Result<CorsairHeadsetTelemetry, String> {
+    let pid = parse_corsair_pid(&device_id)
+        .ok_or_else(|| "Not a supported Corsair USB headset".to_string())?;
+    read_corsair_void_battery(pid)
+}
+
+#[tauri::command]
 fn get_headset_config(device_id: String, state: State<SharedState>) -> HeadsetConfig {
     let id: String = device_id.chars().take(64).collect();
     let mut store = state.lock_store();
@@ -664,13 +726,159 @@ fn set_headset_config(
     device_id: String,
     mut config: HeadsetConfig,
     state: State<SharedState>,
-) -> Result<HeadsetConfig, String> {
+) -> Result<HeadsetActionResult, String> {
     config.sanitize();
     let id: String = device_id.chars().take(64).collect();
+    let prev = {
+        let mut store = state.lock_store();
+        let old = store.headset_configs.get(&id).cloned();
+        store.headset_configs.insert(id.clone(), config.clone());
+        save_store(&store)?;
+        old
+    };
+
+    if let Some(pid) = parse_corsair_pid(&id) {
+        let mut applied_parts: Vec<String> = Vec::new();
+        let sidetone_changed = prev.as_ref().map(|p| p.sidetone != config.sidetone).unwrap_or(true);
+        let led_on = config.lighting_mode != "off";
+        let prev_led_on = prev.as_ref().map(|p| p.lighting_mode != "off").unwrap_or(!led_on);
+        let voice_changed = prev
+            .as_ref()
+            .map(|p| p.voice_prompts != config.voice_prompts)
+            .unwrap_or(true);
+
+        if sidetone_changed {
+            if let Ok(m) = apply_corsair_void_sidetone(pid, config.sidetone) {
+                applied_parts.push(m);
+            }
+        }
+        if led_on != prev_led_on {
+            if let Ok(m) = apply_corsair_void_led(pid, led_on) {
+                applied_parts.push(m);
+            }
+        }
+        if voice_changed {
+            if let Ok(m) = apply_corsair_void_voice_prompts(pid, config.voice_prompts) {
+                applied_parts.push(m);
+            }
+        }
+
+        if !applied_parts.is_empty() {
+            return Ok(HeadsetActionResult {
+                ok: true,
+                message: applied_parts.join(" · "),
+                hardware_applied: true,
+                config,
+            });
+        }
+    }
+
+    Ok(HeadsetActionResult {
+        ok: true,
+        message: "Headset profile saved".into(),
+        hardware_applied: false,
+        config,
+    })
+}
+
+#[tauri::command]
+fn set_openrgb_color_cmd(
+    target_index: Option<u32>,
+    color: String,
+    state: State<SharedState>,
+) -> Result<String, String> {
+    let (host, port) = {
+        let store = state.lock_store();
+        (store.settings.openrgb_host.clone(), store.settings.openrgb_port)
+    };
+    set_openrgb_color(&host, port, target_index, &color)
+}
+
+#[tauri::command]
+fn get_macros(state: State<SharedState>) -> Vec<MacroRecord> {
+    state.lock_store().macros.clone()
+}
+
+#[tauri::command]
+fn save_macro(
+    macro_record: MacroRecord,
+    state: State<SharedState>,
+) -> Result<Vec<MacroRecord>, String> {
     let mut store = state.lock_store();
-    store.headset_configs.insert(id, config.clone());
+    if let Some(existing) = store.macros.iter_mut().find(|m| m.id == macro_record.id) {
+        *existing = macro_record;
+    } else if store.macros.len() < 64 {
+        store.macros.push(macro_record);
+    } else {
+        return Err("Maximum of 64 macros reached".into());
+    }
+    store.sanitize();
     save_store(&store)?;
-    Ok(config)
+    Ok(store.macros.clone())
+}
+
+#[tauri::command]
+fn delete_macro(macro_id: String, state: State<SharedState>) -> Result<Vec<MacroRecord>, String> {
+    let mut store = state.lock_store();
+    store.macros.retain(|m| m.id != macro_id);
+    // Clear any button mappings pointing at the deleted macro
+    let tag = format!("macro:{}", macro_id);
+    for cfg in store.device_configs.values_mut() {
+        for btn in &mut cfg.buttons {
+            if btn.action == tag {
+                btn.action = "disabled".into();
+            }
+        }
+    }
+    save_store(&store)?;
+    Ok(store.macros.clone())
+}
+
+#[tauri::command]
+fn get_cloud_gist_id(state: State<SharedState>) -> Option<String> {
+    state.lock_store().gist_id.clone()
+}
+
+#[tauri::command]
+fn push_cloud_gist(
+    token: String,
+    gist_id: Option<String>,
+    state: State<SharedState>,
+) -> Result<String, String> {
+    let (payload, existing_gid) = {
+        let store = state.lock_store();
+        let json = serde_json::to_string_pretty(&*store)
+            .map_err(|e| format!("Failed serializing config: {}", e))?;
+        (json, gist_id.or_else(|| store.gist_id.clone()))
+    };
+    let saved_id = push_to_gist(&token, existing_gid.as_deref(), &payload)?;
+    {
+        let mut store = state.lock_store();
+        store.gist_id = Some(saved_id.clone());
+        let _ = save_store(&store);
+    }
+    Ok(saved_id)
+}
+
+#[tauri::command]
+fn pull_cloud_gist(
+    token: String,
+    gist_id: String,
+    state: State<SharedState>,
+) -> Result<String, String> {
+    let raw = pull_from_gist(&token, &gist_id)?;
+    let mut parsed: AppStore =
+        serde_json::from_str(&raw).map_err(|e| format!("Invalid remote Tactile JSON: {}", e))?;
+    parsed.gist_id = Some(gist_id.trim().to_string());
+    parsed.sanitize();
+    if validate_openrgb_target(&parsed.settings.openrgb_host, parsed.settings.openrgb_port).is_err() {
+        parsed.settings.openrgb_host = "127.0.0.1".into();
+        parsed.settings.openrgb_port = 6742;
+    }
+    let mut store = state.lock_store();
+    *store = parsed;
+    save_store(&store)?;
+    Ok("Pulled configuration from GitHub Gist".into())
 }
 
 #[tauri::command]
@@ -824,6 +1032,80 @@ pub fn run() {
                     let _ = win.hide();
                 }
             }
+
+            // Lightweight foreground-window watcher for automatic game/app profile switching
+            let watch_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut last_proc = String::new();
+                loop {
+                    std::thread::sleep(Duration::from_millis(2500));
+                    let Some(proc_name) = window_watcher::get_active_process_name() else {
+                        continue;
+                    };
+                    if proc_name == last_proc {
+                        continue;
+                    }
+                    last_proc = proc_name.clone();
+
+                    let st = watch_handle.state::<SharedState>();
+                    let matched_profile = {
+                        let store = st.lock_store();
+                        if !store.settings.auto_switch_profiles {
+                            None
+                        } else {
+                            store
+                                .profiles
+                                .iter()
+                                .find(|p| {
+                                    p.app_match
+                                        .as_deref()
+                                        .map(|m| {
+                                            let target = m.trim().to_lowercase();
+                                            !target.is_empty()
+                                                && (proc_name == target
+                                                    || proc_name.contains(&target))
+                                        })
+                                        .unwrap_or(false)
+                                })
+                                .filter(|p| p.id != store.active_profile_id)
+                                .cloned()
+                        }
+                    };
+
+                    if let Some(prof) = matched_profile {
+                        let configs = {
+                            let mut store = st.lock_store();
+                            store.active_profile_id = prof.id.clone();
+                            for cfg in store.device_configs.values_mut() {
+                                if let Some(dpi) = prof.locked_dpi {
+                                    cfg.dpi_stages = vec![dpi.clamp(100, 25600)];
+                                    cfg.active_stage = 0;
+                                }
+                                cfg.polling_rate = prof.polling_rate;
+                            }
+                            let _ = save_store(&store);
+                            store.device_configs.clone()
+                        };
+                        for dev in enumerate_hid_devices(&configs) {
+                            if let Some(pid) = parse_pid(&dev.id) {
+                                if let Some(dpi) = prof.locked_dpi {
+                                    let _ = apply_hidpp_dpi(pid, dpi);
+                                }
+                                let _ = apply_hidpp_polling_rate(pid, prof.polling_rate);
+                            } else if dev.kind == "mouse" {
+                                if let Some(dpi) = prof.locked_dpi {
+                                    let _ = apply_ratbag_dpi(&dev.name, dpi);
+                                }
+                                let _ = apply_ratbag_rate(&dev.name, prof.polling_rate);
+                            }
+                        }
+                        if let Some(win) = watch_handle.get_webview_window("main") {
+                            let _ = win.emit("profile-auto-switched", &prof.id);
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -870,6 +1152,14 @@ pub fn run() {
             open_release_url,
             get_headset_config,
             set_headset_config,
+            get_corsair_telemetry,
+            set_openrgb_color_cmd,
+            get_macros,
+            save_macro,
+            delete_macro,
+            get_cloud_gist_id,
+            push_cloud_gist,
+            pull_cloud_gist,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tactile");

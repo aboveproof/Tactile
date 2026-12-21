@@ -67,6 +67,21 @@ impl Default for AppSettings {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MacroStep {
+    pub kind: String, // "key_down" | "key_up" | "delay"
+    pub key: String,
+    pub delay_ms: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MacroRecord {
+    pub id: String,
+    pub name: String,
+    pub mode: String, // "once" | "repeat" | "toggle"
+    pub steps: Vec<MacroStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HeadsetConfig {
     pub eq_preset: String,
     pub eq_bands: Vec<i8>,
@@ -78,6 +93,8 @@ pub struct HeadsetConfig {
     pub lighting_mode: String,
     pub lighting_color: String,
     pub auto_off_minutes: u8,
+    #[serde(default = "default_true")]
+    pub voice_prompts: bool,
 }
 
 impl Default for HeadsetConfig {
@@ -93,6 +110,7 @@ impl Default for HeadsetConfig {
             lighting_mode: "fixed".into(),
             lighting_color: "#E61919".into(),
             auto_off_minutes: 30,
+            voice_prompts: true,
         }
     }
 }
@@ -123,6 +141,10 @@ pub struct AppStore {
     pub device_configs: HashMap<String, DeviceConfig>,
     #[serde(default)]
     pub headset_configs: HashMap<String, HeadsetConfig>,
+    #[serde(default)]
+    pub macros: Vec<MacroRecord>,
+    #[serde(default)]
+    pub gist_id: Option<String>,
     pub active_input_preset: Option<String>,
     pub active_output_preset: Option<String>,
     #[serde(default)]
@@ -171,6 +193,8 @@ impl Default for AppStore {
             ],
             device_configs,
             headset_configs: HashMap::new(),
+            macros: Vec::new(),
+            gist_id: None,
             active_input_preset: Some("blue-voice-broadcast".into()),
             active_output_preset: Some("flat-bypass".into()),
             tray: TraySettings::default(),
@@ -185,6 +209,34 @@ impl AppStore {
             self.profiles = AppStore::default().profiles;
         }
         self.profiles.truncate(64);
+        self.macros.truncate(64);
+        for m in &mut self.macros {
+            m.id = m.id.trim().chars().take(48).collect();
+            m.name = m.name.trim().chars().take(48).collect();
+            if m.name.is_empty() {
+                m.name = "Macro".into();
+            }
+            if !matches!(m.mode.as_str(), "once" | "repeat" | "toggle") {
+                m.mode = "once".into();
+            }
+            m.steps.truncate(128);
+            for s in &mut m.steps {
+                if !matches!(s.kind.as_str(), "key_down" | "key_up" | "delay") {
+                    s.kind = "key_down".into();
+                }
+                s.key = s.key.trim().chars().take(32).collect();
+                s.delay_ms = s.delay_ms.min(10_000);
+            }
+        }
+        if let Some(ref gid) = self.gist_id {
+            let trimmed = gid.trim();
+            if trimmed.is_empty()
+                || trimmed.len() > 64
+                || !trimmed.chars().all(|c| c.is_ascii_alphanumeric())
+            {
+                self.gist_id = None;
+            }
+        }
         self.headset_configs.retain(|k, _| k.len() <= 64);
         for hc in self.headset_configs.values_mut() {
             hc.sanitize();

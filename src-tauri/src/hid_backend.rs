@@ -238,8 +238,20 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
 
             let battery_percent = if vid == LOGITECH_VID && wireless {
                 query_hidpp_battery(&api, pid).ok().flatten()
+            } else if vid == crate::corsair_headset::CORSAIR_VID && kind == "headset" {
+                crate::corsair_headset::read_corsair_void_battery(pid)
+                    .ok()
+                    .and_then(|t| t.battery_percent)
             } else {
                 None
+            };
+
+            let backend_label = if vid == LOGITECH_VID {
+                "hid++"
+            } else if vid == crate::corsair_headset::CORSAIR_VID && kind == "headset" {
+                "corsair-hid"
+            } else {
+                "hid-generic"
             };
 
             found.push(DeviceSummary {
@@ -249,11 +261,7 @@ pub fn enumerate_hid_devices(configs: &HashMap<String, DeviceConfig>) -> Vec<Dev
                 product_id: pid,
                 vendor_id: vid,
                 kind,
-                backend: if vid == LOGITECH_VID {
-                    "hid++".into()
-                } else {
-                    "hid-generic".into()
-                },
+                backend: backend_label.into(),
                 connected: true,
                 wireless,
                 battery_percent,

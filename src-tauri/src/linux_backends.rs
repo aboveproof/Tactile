@@ -181,3 +181,102 @@ pub fn apply_easyeffects_preset(preset_name: &str) -> Result<String, String> {
         ))
     }
 }
+
+/// Find a matching ratbagctl device ID on Linux for multi-brand mice (Razer, SteelSeries, Corsair, Glorious, ASUS, Roccat, Logitech).
+#[cfg(target_os = "linux")]
+fn find_ratbag_device_id(device_name: &str) -> Option<String> {
+    let out = Command::new("ratbagctl").arg("list").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let needle = device_name.to_lowercase();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut first_id = None;
+    for line in text.lines() {
+        let mut parts = line.splitn(2, ':');
+        let id = parts.next()?.trim().to_string();
+        let label = parts.next().unwrap_or("").trim().to_lowercase();
+        if id.is_empty() {
+            continue;
+        }
+        if first_id.is_none() {
+            first_id = Some(id.clone());
+        }
+        if !needle.is_empty() && (label.contains(&needle) || needle.contains(&label)) {
+            return Some(id);
+        }
+    }
+    first_id
+}
+
+/// Apply live DPI on Linux via libratbag/ratbagctl for non-Logitech brands (Razer, SteelSeries, Glorious, Corsair, ASUS, Roccat).
+pub fn apply_ratbag_dpi(device_name: &str, dpi: u16) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let dev = find_ratbag_device_id(device_name)
+            .ok_or_else(|| "No libratbag device found (install libratbag)".to_string())?;
+        let status = Command::new("ratbagctl")
+            .args([&dev, "dpi", "set", &dpi.to_string()])
+            .status()
+            .map_err(|e| format!("ratbagctl error: {}", e))?;
+        if status.success() {
+            return Ok(format!("Applied {} DPI via libratbag ({})", dpi, dev));
+        }
+        return Err("ratbagctl rejected DPI command".into());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (device_name, dpi);
+        Err("Multi-brand mouse writes require libratbag on Linux".into())
+    }
+}
+
+/// Apply live polling rate on Linux via libratbag/ratbagctl.
+pub fn apply_ratbag_rate(device_name: &str, rate_hz: u16) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let dev = find_ratbag_device_id(device_name)
+            .ok_or_else(|| "No libratbag device found".to_string())?;
+        let status = Command::new("ratbagctl")
+            .args([&dev, "rate", "set", &rate_hz.to_string()])
+            .status()
+            .map_err(|e| format!("ratbagctl error: {}", e))?;
+        if status.success() {
+            return Ok(format!("Applied {} Hz via libratbag ({})", rate_hz, dev));
+        }
+        return Err("ratbagctl rejected rate command".into());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (device_name, rate_hz);
+        Err("Multi-brand mouse writes require libratbag on Linux".into())
+    }
+}
+
+/// Apply live RGB LED color on Linux via libratbag/ratbagctl.
+pub fn apply_ratbag_led(device_name: &str, enabled: bool, hex_color: &str) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let dev = find_ratbag_device_id(device_name)
+            .ok_or_else(|| "No libratbag device found".to_string())?;
+        let clean = hex_color.trim().trim_start_matches('#');
+        let args: Vec<String> = if enabled {
+            vec![dev.clone(), "led".into(), "0".into(), "set".into(), "mode".into(), "on".into(), "color".into(), clean.into()]
+        } else {
+            vec![dev.clone(), "led".into(), "0".into(), "set".into(), "mode".into(), "off".into()]
+        };
+        let status = Command::new("ratbagctl")
+            .args(&args)
+            .status()
+            .map_err(|e| format!("ratbagctl error: {}", e))?;
+        if status.success() {
+            return Ok(format!("Updated LED via libratbag ({})", dev));
+        }
+        return Err("ratbagctl rejected LED command".into());
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (device_name, enabled, hex_color);
+        Err("Multi-brand mouse LED writes require libratbag on Linux".into())
+    }
+}

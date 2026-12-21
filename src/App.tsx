@@ -3,22 +3,29 @@ import { listen } from "@tauri-apps/api/event";
 import {
   applyDpiConfig,
   checkUpdates,
+  deleteMacro,
   deleteProfile,
   exportStoreJson,
   getAppSettings,
+  getCloudGistId,
   getDeviceConfig,
+  getMacros,
   getProfiles,
   getSystemBackends,
   getTraySettings,
   importStoreJson,
   listDevices,
   openReleaseUrl,
+  pullCloudGist,
+  pushCloudGist,
+  saveMacro,
   saveProfile,
   selectAudioPreset,
   selectProfile,
   setAppSettings,
   setButtonMapping,
   setOnboardMode,
+  setOpenRgbColor,
   setPollingRate,
   setRgbConfig,
   setTraySettings,
@@ -29,6 +36,7 @@ import {
 import { CustomSelect } from "./components/CustomSelect";
 import { HardwareStage } from "./components/HardwareStage";
 import { HeadsetView } from "./components/HeadsetView";
+import { MacrosView } from "./components/MacrosView";
 import { NumberStepper } from "./components/NumberStepper";
 import { ToolsView } from "./components/ToolsView";
 import {
@@ -49,13 +57,14 @@ import type {
   AppSettings,
   DeviceConfig,
   DeviceSummary,
+  MacroRecord,
   ProfileRecord,
   SystemBackends,
   TraySettings,
   UpdateInfo,
 } from "./types";
 
-type NavTab = "devices" | "profiles" | "tools" | "audio" | "rgb" | "system";
+type NavTab = "devices" | "profiles" | "macros" | "tools" | "audio" | "rgb" | "system";
 type DeviceSubTab = "assignments" | "sensitivity" | "lighting";
 
 const ACTION_OPTIONS: { value: string; label: string }[] = [
@@ -85,6 +94,11 @@ export default function App() {
   const [selectedButtonId, setSelectedButtonId] = useState<number>(7);
   const [profiles, setProfiles] = useState<ProfileRecord[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string>("desktop-default");
+  const [macros, setMacros] = useState<MacroRecord[]>([]);
+  const [gistToken, setGistToken] = useState<string>("");
+  const [gistId, setGistId] = useState<string>("");
+  const [syncingGist, setSyncingGist] = useState(false);
+  const [openRgbColor, setOpenRgbColorState] = useState<string>("#E61919");
   const [backends, setBackends] = useState<SystemBackends | null>(null);
   const [traySettings, setTrayState] = useState<TraySettings>({
     close_to_tray: true,
@@ -115,12 +129,14 @@ export default function App() {
   };
 
   const refreshAll = async () => {
-    const [devs, [actId, profs], sys, tray, settings] = await Promise.all([
+    const [devs, [actId, profs], sys, tray, settings, macs, gid] = await Promise.all([
       listDevices(),
       getProfiles(),
       getSystemBackends(),
       getTraySettings(),
       getAppSettings(),
+      getMacros(),
+      getCloudGistId(),
     ]);
     setDevices(devs);
     setActiveProfileId(actId);
@@ -128,6 +144,8 @@ export default function App() {
     setBackends(sys);
     setTrayState(tray);
     setAppState(settings);
+    setMacros(macs);
+    if (gid) setGistId(gid);
   };
 
   const updateTraySetting = async (patch: Partial<TraySettings>) => {
@@ -225,7 +243,7 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const qTab = params.get("tab") as NavTab | null;
-    if (qTab && ["devices", "profiles", "tools", "audio", "rgb", "system"].includes(qTab)) {
+    if (qTab && ["devices", "profiles", "macros", "tools", "audio", "rgb", "system"].includes(qTab)) {
       setNav(qTab);
     }
     const autoOpenFirst = params.get("open") === "first";
@@ -245,10 +263,11 @@ export default function App() {
         const map: Record<string, NavTab> = {
           "1": "devices",
           "2": "profiles",
-          "3": "tools",
-          "4": "audio",
-          "5": "rgb",
-          "6": "system",
+          "3": "macros",
+          "4": "tools",
+          "5": "audio",
+          "6": "rgb",
+          "7": "system",
         };
         if (map[e.key]) {
           e.preventDefault();
@@ -271,10 +290,11 @@ export default function App() {
     window.addEventListener("unhandledrejection", onRejection);
     let cancelled = false;
     let unlisten: (() => void) | undefined;
+    let unlistenProfile: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
       listen<string>("navigate-tab", (e) => {
         const tab = e.payload as NavTab;
-        if (["devices", "profiles", "tools", "audio", "rgb", "system"].includes(tab)) {
+        if (["devices", "profiles", "macros", "tools", "audio", "rgb", "system"].includes(tab)) {
           setNav(tab);
           if (tab !== "devices") setSelectedDevice(null);
         }
@@ -283,12 +303,21 @@ export default function App() {
         if (cancelled) fn();
         else unlisten = fn;
       });
+      listen<string>("profile-auto-switched", (e) => {
+        setActiveProfileId(e.payload);
+        notify(`Auto-switched profile: ${e.payload}`);
+        void refreshAll();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenProfile = fn;
+      });
     }
     return () => {
       cancelled = true;
       window.removeEventListener("keydown", onGlobalKey);
       window.removeEventListener("unhandledrejection", onRejection);
       if (unlisten) unlisten();
+      if (unlistenProfile) unlistenProfile();
     };
   }, []);
 
@@ -447,6 +476,7 @@ export default function App() {
               [
                 ["devices", "Devices"],
                 ["profiles", "Profiles"],
+                ["macros", "Macros"],
                 ["tools", "Tools"],
                 ["audio", "Audio"],
                 ["rgb", "OpenRGB"],
@@ -633,8 +663,10 @@ export default function App() {
                       <div className="font-mono text-xs text-[#9A9AA6] tabular">
                         {dev.kind === "headset" ? (
                           <span>
-                            <span className="text-[#F2F2F5] font-semibold">AUDIO</span> ·{" "}
-                            {dev.wireless ? "WIRELESS" : "USB"}
+                            <span className="text-[#F2F2F5] font-semibold">
+                              {dev.battery_percent != null ? `${dev.battery_percent}%` : "AUDIO"}
+                            </span>{" "}
+                            · {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : dev.kind === "keyboard" ? (
                           <span>
@@ -803,7 +835,13 @@ export default function App() {
                       </div>
 
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-px bg-[#222226] border border-[#222226]">
-                        {ACTION_OPTIONS.map((opt) => {
+                        {[
+                          ...ACTION_OPTIONS,
+                          ...macros.map((m) => ({
+                            value: `macro:${m.id}`,
+                            label: `MACRO: ${m.name}`,
+                          })),
+                        ].map((opt) => {
                           const active = selectedButton.action === opt.value;
                           return (
                             <button
@@ -1083,6 +1121,22 @@ export default function App() {
           </div>
         )}
 
+        {/* MACROS */}
+        {nav === "macros" && (
+          <MacrosView
+            macros={macros}
+            onSave={async (m) => {
+              const next = await saveMacro(m);
+              setMacros(next);
+            }}
+            onDelete={async (id) => {
+              const next = await deleteMacro(id);
+              setMacros(next);
+            }}
+            notify={notify}
+          />
+        )}
+
         {/* TOOLS (HZ TESTER, SWITCH TESTER, EDPI) */}
         {nav === "tools" && (
           <ToolsView activeDpi={config?.dpi_stages[config.active_stage] ?? devices[0]?.active_dpi ?? 800} />
@@ -1253,31 +1307,114 @@ export default function App() {
 
         {/* OPENRGB */}
         {nav === "rgb" && (
-          <div className="max-w-4xl mx-auto p-8 space-y-6">
-            <div className="border-b border-[#222226] pb-4">
-              <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
-                SDK TCP BRIDGE / 127.0.0.1:6742
-              </p>
-              <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1">OPENRGB</h1>
-            </div>
-
-            <div className="bg-[#111113] border border-[#222226] rounded-xl p-6 flex items-center justify-between">
+          <div className="max-w-5xl w-full mx-auto p-8 space-y-6">
+            <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#222226] pb-4">
               <div>
-                <p className="font-mono text-xs uppercase font-semibold">
-                  {backends?.openrgb.connected ? "SDK Connected" : "SDK Offline"}
+                <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96]">
+                  SDK TCP Bridge · {appSettings.openrgb_host}:{appSettings.openrgb_port}
                 </p>
-                <p className="font-mono text-xs text-[#9A9AA6] mt-1">
-                  {backends?.openrgb.message ?? `Checking ${appSettings.openrgb_host}:${appSettings.openrgb_port}...`}
-                </p>
+                <h1 className="text-2xl font-semibold tracking-[-0.02em] mt-1">OpenRGB</h1>
               </div>
               <button
                 type="button"
                 onClick={refreshAll}
-                className="h-9 px-4 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-xs"
+                className="h-9 px-4 rounded-lg border border-[#26262C] bg-[#111113] hover:border-[#F2F2F5] font-mono text-xs"
               >
-                Probe
+                Probe Server
               </button>
             </div>
+
+            <div className="bg-[#111113] border border-[#222226] rounded-xl p-5 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <p className="font-mono text-xs uppercase font-semibold text-[#F2F2F5]">
+                  {backends?.openrgb.connected ? "SDK Connected" : "SDK Offline"}
+                </p>
+                <p className="font-mono text-xs text-[#9A9AA6] mt-1">
+                  {backends?.openrgb.message ??
+                    `Checking ${appSettings.openrgb_host}:${appSettings.openrgb_port}...`}
+                </p>
+              </div>
+              {backends?.openrgb.connected && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="color"
+                    aria-label="Global OpenRGB color"
+                    value={openRgbColor}
+                    onChange={(e) => setOpenRgbColorState(e.target.value)}
+                    className="w-9 h-9 rounded-lg bg-[#0B0B0C] border border-[#26262C] cursor-pointer p-0.5"
+                  />
+                  {HARDWARE_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={async () => {
+                        setOpenRgbColorState(c);
+                        try {
+                          const msg = await setOpenRgbColor(null, c);
+                          notify(msg);
+                        } catch (err) {
+                          notify(String(err));
+                        }
+                      }}
+                      style={{ backgroundColor: c }}
+                      className="w-7 h-7 rounded-full border border-[#32323A] active:scale-95 transition-transform"
+                      title={`Sync all to ${c}`}
+                    />
+                  ))}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const msg = await setOpenRgbColor(null, openRgbColor);
+                        notify(msg);
+                      } catch (err) {
+                        notify(String(err));
+                      }
+                    }}
+                    className="h-9 px-4 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] text-xs font-semibold hover:bg-white"
+                  >
+                    Sync All
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {backends?.openrgb.connected && (backends.openrgb.controllers?.length ?? 0) > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {backends.openrgb.controllers.map((ctrl) => (
+                  <div
+                    key={ctrl.index}
+                    className="bg-[#111113] border border-[#222226] rounded-xl p-5 flex items-center justify-between gap-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-[#F2F2F5] truncate">{ctrl.name}</p>
+                      <p className="font-mono text-[11px] text-[#8C8C96] mt-0.5 tabular">
+                        #{ctrl.index} · {ctrl.device_type} · {ctrl.led_count} LEDs
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {["#E61919", "#F2F2F5", "#3B82F6", "#10B981", "#0B0B0C"].map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const msg = await setOpenRgbColor(ctrl.index, c);
+                              notify(msg);
+                            } catch (err) {
+                              notify(String(err));
+                            }
+                          }}
+                          style={{ backgroundColor: c }}
+                          title={`Set ${ctrl.name} to ${c}`}
+                          className="w-6 h-6 rounded-full border border-[#32323A] active:scale-95 transition-transform"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1475,6 +1612,27 @@ export default function App() {
               </div>
               <div className="p-4 flex items-center justify-between">
                 <div>
+                  <p className="text-sm font-medium text-[#F2F2F5]">Auto-Switch Game Profiles</p>
+                  <p className="text-xs text-[#8C8C96] mt-0.5">
+                    Watch the active foreground process and switch profiles when a Process Match is found.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void updateAppSetting({ auto_switch_profiles: !appSettings.auto_switch_profiles })
+                  }
+                  className={`h-7 px-3.5 rounded-md font-mono text-[11px] font-semibold border transition-colors ${
+                    appSettings.auto_switch_profiles
+                      ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                      : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6]"
+                  }`}
+                >
+                  {appSettings.auto_switch_profiles ? "ON" : "OFF"}
+                </button>
+              </div>
+              <div className="p-4 flex items-center justify-between">
+                <div>
                   <p className="text-sm font-medium text-[#F2F2F5]">Prefer Onboard Memory</p>
                   <p className="text-xs text-[#8C8C96] mt-0.5">
                     Default newly connected mice to onboard flash memory for cross-OS portability.
@@ -1552,6 +1710,83 @@ export default function App() {
                     onChange={(port) => void updateAppSetting({ openrgb_port: port })}
                     className="w-32"
                   />
+                </div>
+              </div>
+            </div>
+
+            {/* Cloud Profile Sync (Private GitHub Gist) */}
+            <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
+              <div className="px-4 py-2.5 bg-[#0E0E10] font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                Cloud Profile Sync (Private GitHub Gist)
+              </div>
+              <div className="p-4 space-y-4">
+                <p className="text-xs text-[#8C8C96] leading-relaxed">
+                  Sync profiles, macros, and device configs across machines using your own private GitHub Gist. Your token stays in memory for this session and is never written to disk.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="text-xs text-[#9A9AA6] block mb-1.5">
+                      GitHub Token (gist scope)
+                    </label>
+                    <input
+                      type="password"
+                      value={gistToken}
+                      onChange={(e) => setGistToken(e.target.value)}
+                      placeholder="ghp_... or github_pat_..."
+                      className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5] focus:outline-none focus:border-[#F2F2F5]"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-xs text-[#9A9AA6] block mb-1.5">
+                      Gist ID (leave blank to create new)
+                    </label>
+                    <input
+                      value={gistId}
+                      onChange={(e) => setGistId(e.target.value)}
+                      placeholder="a1b2c3d4e5f6..."
+                      className="w-full h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5] focus:outline-none focus:border-[#F2F2F5]"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={syncingGist || !gistToken.trim()}
+                    onClick={async () => {
+                      setSyncingGist(true);
+                      try {
+                        const savedId = await pushCloudGist(gistToken, gistId.trim() || null);
+                        setGistId(savedId);
+                        notify(`Pushed config to Gist ${savedId.slice(0, 8)}`);
+                      } catch (err) {
+                        notify(String(err));
+                      } finally {
+                        setSyncingGist(false);
+                      }
+                    }}
+                    className="h-9 px-4 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] text-xs font-semibold hover:bg-white disabled:opacity-40"
+                  >
+                    {syncingGist ? "Syncing..." : "Push to Gist"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={syncingGist || !gistId.trim()}
+                    onClick={async () => {
+                      setSyncingGist(true);
+                      try {
+                        const msg = await pullCloudGist(gistToken, gistId.trim());
+                        await refreshAll();
+                        notify(msg);
+                      } catch (err) {
+                        notify(String(err));
+                      } finally {
+                        setSyncingGist(false);
+                      }
+                    }}
+                    className="h-9 px-4 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] disabled:opacity-40"
+                  >
+                    Pull from Gist
+                  </button>
                 </div>
               </div>
             </div>

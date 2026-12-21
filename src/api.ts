@@ -3,9 +3,12 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   ActionResult,
   AppSettings,
+  CorsairHeadsetTelemetry,
   DeviceConfig,
   DeviceSummary,
+  HeadsetActionResult,
   HeadsetConfig,
+  MacroRecord,
   ProfileRecord,
   SystemBackends,
   TraySettings,
@@ -197,6 +200,7 @@ export async function getSystemBackends(): Promise<SystemBackends> {
       connected: false,
       endpoint: "127.0.0.1:6742",
       controller_count: 0,
+      controllers: [],
       message: "Run in Tauri desktop app to probe OpenRGB",
     },
     audio: {
@@ -299,10 +303,74 @@ export async function getHeadsetConfig(deviceId: string): Promise<HeadsetConfig>
 export async function setHeadsetConfig(
   deviceId: string,
   config: HeadsetConfig
-): Promise<HeadsetConfig> {
-  if (isTauri) return invoke<HeadsetConfig>("set_headset_config", { deviceId, config });
+): Promise<HeadsetActionResult> {
+  if (isTauri) return invoke<HeadsetActionResult>("set_headset_config", { deviceId, config });
   mockHeadset = { ...config };
-  return { ...mockHeadset };
+  return {
+    ok: true,
+    message: "Headset profile saved",
+    hardware_applied: false,
+    config: { ...mockHeadset },
+  };
+}
+
+export async function getCorsairTelemetry(deviceId: string): Promise<CorsairHeadsetTelemetry> {
+  if (isTauri) return invoke<CorsairHeadsetTelemetry>("get_corsair_telemetry", { deviceId });
+  return {
+    connected: false,
+    battery_percent: null,
+    charging: false,
+    mic_up: false,
+    raw_status: "Preview mode",
+  };
+}
+
+export async function setOpenRgbColor(
+  targetIndex: number | null,
+  color: string
+): Promise<string> {
+  if (isTauri) {
+    return invoke<string>("set_openrgb_color_cmd", { targetIndex, color });
+  }
+  return `Set OpenRGB color ${color} (preview)`;
+}
+
+let mockMacros: MacroRecord[] = [];
+let mockGistId: string | null = null;
+
+export async function getMacros(): Promise<MacroRecord[]> {
+  if (isTauri) return invoke<MacroRecord[]>("get_macros");
+  return [...mockMacros];
+}
+
+export async function saveMacro(macroRecord: MacroRecord): Promise<MacroRecord[]> {
+  if (isTauri) return invoke<MacroRecord[]>("save_macro", { macroRecord });
+  const idx = mockMacros.findIndex((m) => m.id === macroRecord.id);
+  if (idx >= 0) mockMacros[idx] = macroRecord;
+  else mockMacros = [...mockMacros, macroRecord];
+  return [...mockMacros];
+}
+
+export async function deleteMacro(macroId: string): Promise<MacroRecord[]> {
+  if (isTauri) return invoke<MacroRecord[]>("delete_macro", { macroId });
+  mockMacros = mockMacros.filter((m) => m.id !== macroId);
+  return [...mockMacros];
+}
+
+export async function getCloudGistId(): Promise<string | null> {
+  if (isTauri) return invoke<string | null>("get_cloud_gist_id");
+  return mockGistId;
+}
+
+export async function pushCloudGist(token: string, gistId: string | null): Promise<string> {
+  if (isTauri) return invoke<string>("push_cloud_gist", { token, gistId });
+  mockGistId = gistId || "preview-gist-id";
+  return mockGistId;
+}
+
+export async function pullCloudGist(token: string, gistId: string): Promise<string> {
+  if (isTauri) return invoke<string>("pull_cloud_gist", { token, gistId });
+  return "Pulled configuration from GitHub Gist (preview)";
 }
 
 let mockHeadset: HeadsetConfig = {
@@ -316,6 +384,7 @@ let mockHeadset: HeadsetConfig = {
   lighting_mode: "fixed",
   lighting_color: "#E61919",
   auto_off_minutes: 30,
+  voice_prompts: true,
 };
 
 export async function checkUpdates(): Promise<UpdateInfo> {
