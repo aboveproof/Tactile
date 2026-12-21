@@ -1,7 +1,10 @@
+mod audio_mixer;
 mod corsair_headset;
 mod gist_sync;
 mod hid_backend;
 mod linux_backends;
+mod macro_engine;
+mod monitor;
 mod openrgb;
 mod profiles;
 mod razer_hid;
@@ -9,6 +12,11 @@ mod steelseries_hid;
 mod updater;
 mod window_watcher;
 
+use audio_mixer::{
+    get_audio_mixer, set_default_audio_endpoint, set_system_volume, toggle_system_mute,
+    AudioMixerState,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use corsair_headset::{
     apply_corsair_void_led, apply_corsair_void_sidetone, apply_corsair_void_voice_prompts,
     read_corsair_void_battery, CorsairHeadsetTelemetry,
@@ -16,17 +24,19 @@ use corsair_headset::{
 use gist_sync::{pull_from_gist, push_to_gist};
 use hid_backend::{
     apply_hidpp_button_remap, apply_hidpp_dpi, apply_hidpp_onboard_mode, apply_hidpp_polling_rate,
-    apply_hidpp_rgb, default_device_config, enumerate_hid_devices, parse_hex_rgb, DeviceConfig,
-    DeviceSummary,
+    apply_hidpp_rgb, default_device_config, enumerate_hid_devices, parse_hex_rgb,
+    usb_device_signature, DeviceConfig, DeviceSummary,
 };
 use linux_backends::{
     apply_easyeffects_preset, apply_ratbag_dpi, apply_ratbag_led, apply_ratbag_rate,
     builtin_audio_presets, get_audio_status, get_ratbag_status, AudioStatus, RatbagStatus,
 };
+use macro_engine::play_macro_steps;
+use monitor::{read_system_telemetry, SystemTelemetry};
 use openrgb::{probe_openrgb, set_openrgb_color, validate_openrgb_target, OpenRgbStatus};
 use profiles::{
     load_store, save_store, AppSettings, AppStore, DeviceOverride, HeadsetConfig, MacroRecord,
-    ProfileRecord, TraySettings,
+    MacroStep, ProfileRecord, TraySettings,
 };
 use razer_hid::{apply_razer_dpi, apply_razer_polling_rate, apply_razer_rgb};
 use steelseries_hid::{
@@ -133,12 +143,13 @@ fn save_device_override(
     device_id: String,
     custom_name: Option<String>,
     custom_kind: Option<String>,
+    custom_image: Option<String>,
     hidden: bool,
     state: State<SharedState>,
 ) -> Result<String, String> {
     let id: String = device_id.chars().take(64).collect();
     let mut store = state.lock_store();
-    if custom_name.is_none() && custom_kind.is_none() && !hidden {
+    if custom_name.is_none() && custom_kind.is_none() && custom_image.is_none() && !hidden {
         store.device_overrides.remove(&id);
     } else {
         store.device_overrides.insert(
@@ -146,6 +157,7 @@ fn save_device_override(
             DeviceOverride {
                 custom_name,
                 custom_kind,
+                custom_image,
                 hidden,
             },
         );
@@ -153,6 +165,132 @@ fn save_device_override(
     store.sanitize();
     save_store(&store)?;
     Ok("Device customization saved".into())
+}
+
+#[tauri::command]
+async fn get_system_telemetry() -> Result<SystemTelemetry, String> {
+    tauri::async_runtime::spawn_blocking(read_system_telemetry)
+        .await
+        .map_err(|e| format!("Telemetry error: {}", e))
+}
+
+#[tauri::command]
+fn play_macro(steps: Vec<MacroStep>) -> Result<String, String> {
+    play_macro_steps(steps)
+}
+
+#[tauri::command]
+fn get_audio_mixer_cmd() -> AudioMixerState {
+    get_audio_mixer()
+}
+
+#[tauri::command]
+fn set_system_volume_cmd(percent: u8) -> Result<String, String> {
+    set_system_volume(percent)
+}
+
+#[tauri::command]
+fn toggle_system_mute_cmd() -> Result<String, String> {
+    toggle_system_mute()
+}
+
+#[tauri::command]
+fn set_default_audio_endpoint_cmd(endpoint_id: String) -> Result<String, String> {
+    set_default_audio_endpoint(&endpoint_id)
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind")]
+enum SharePayload {
+    #[serde(rename = "profile")]
+    Profile { data: ProfileRecord },
+    #[serde(rename = "macro")]
+    Macro { data: MacroRecord },
+}
+
+#[tauri::command]
+fn encode_share_code(kind: String, id: String, state: State<SharedState>) -> Result<String, String> {
+    let store = state.lock_store();
+    let payload = match kind.as_str() {
+        "profile" => {
+            let p = store
+                .profiles
+                .iter()
+                .find(|p| p.id == id)
+                .cloned()
+                .ok_or_else(|| "Profile not found".to_string())?;
+            SharePayload::Profile { data: p }
+        }
+        "macro" => {
+            let m = store
+                .macros
+                .iter()
+                .find(|m| m.id == id)
+                .cloned()
+                .ok_or_else(|| "Macro not found".to_string())?;
+            SharePayload::Macro { data: m }
+        }
+        _ => return Err("Unsupported share kind".into()),
+    };
+    let raw = serde_json::to_vec(&payload).map_err(|e| format!("Encode failed: {}", e))?;
+    Ok(format!("TACTILE1:{}", URL_SAFE_NO_PAD.encode(raw)))
+}
+
+#[tauri::command]
+fn import_share_code(code: String, state: State<SharedState>) -> Result<String, String> {
+    let trimmed = code.trim();
+    if trimmed.len() > 32 * 1024 {
+        return Err("Share code exceeds 32 KB limit".into());
+    }
+    let b64 = trimmed
+        .strip_prefix("TACTILE1:")
+        .ok_or_else(|| "Invalid share code (must start with TACTILE1:)".to_string())?;
+    let bytes = URL_SAFE_NO_PAD
+        .decode(b64)
+        .map_err(|_| "Corrupted base64 share code".to_string())?;
+    let payload: SharePayload =
+        serde_json::from_slice(&bytes).map_err(|_| "Invalid Tactile share payload".to_string())?;
+
+    let mut store = state.lock_store();
+    let msg = match payload {
+        SharePayload::Profile { mut data } => {
+            let name = data.name.clone();
+            data.id = format!(
+                "{}-{}",
+                data.id.chars().take(24).collect::<String>(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() % 10000)
+                    .unwrap_or(1)
+            );
+            if store.profiles.len() < 64 {
+                store.profiles.push(data);
+            } else {
+                return Err("Maximum of 64 profiles reached".into());
+            }
+            format!("Imported profile: {}", name)
+        }
+        SharePayload::Macro { mut data } => {
+            let name = data.name.clone();
+            data.id = format!(
+                "{}-{}",
+                data.id.chars().take(24).collect::<String>(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() % 10000)
+                    .unwrap_or(1)
+            );
+            if store.macros.len() < 64 {
+                store.macros.push(data);
+            } else {
+                return Err("Maximum of 64 macros reached".into());
+            }
+            format!("Imported macro: {}", name)
+        }
+    };
+    store.sanitize();
+    save_store(&store)?;
+    Ok(msg)
 }
 
 #[tauri::command]
@@ -1402,6 +1540,25 @@ pub fn run() {
                 }
             });
 
+            // Lightweight USB hotplug watcher (notifies main & tray when gear is plugged/unplugged)
+            let hotplug_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                let mut prev = usb_device_signature();
+                loop {
+                    std::thread::sleep(Duration::from_millis(2500));
+                    let next = usb_device_signature();
+                    if next != prev {
+                        prev = next;
+                        if let Some(win) = hotplug_handle.get_webview_window("main") {
+                            let _ = win.emit("usb-devices-changed", ());
+                        }
+                        if let Some(pop) = hotplug_handle.get_webview_window("tray-popup") {
+                            let _ = pop.emit("tray-opened", ());
+                        }
+                    }
+                }
+            });
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1428,6 +1585,14 @@ pub fn run() {
             list_devices,
             save_device_override,
             list_os_cameras,
+            get_system_telemetry,
+            play_macro,
+            get_audio_mixer_cmd,
+            set_system_volume_cmd,
+            toggle_system_mute_cmd,
+            set_default_audio_endpoint_cmd,
+            encode_share_code,
+            import_share_code,
             get_device_config,
             apply_dpi_config,
             set_polling_rate,
@@ -1516,6 +1681,7 @@ mod unit_tests {
                 DeviceOverride {
                     custom_name: Some("X".repeat(120)),
                     custom_kind: Some("invalid-kind".into()),
+                    custom_image: None,
                     hidden: false,
                 },
             );

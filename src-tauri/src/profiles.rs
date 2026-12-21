@@ -142,6 +142,8 @@ pub struct DeviceOverride {
     pub custom_name: Option<String>,
     pub custom_kind: Option<String>,
     #[serde(default)]
+    pub custom_image: Option<String>,
+    #[serde(default)]
     pub hidden: bool,
 }
 
@@ -278,6 +280,13 @@ impl AppStore {
             if let Some(ref k) = ov.custom_kind {
                 if !matches!(k.as_str(), "mouse" | "keyboard" | "headset" | "microphone" | "camera" | "gamepad") {
                     ov.custom_kind = None;
+                }
+            }
+            if let Some(ref img) = ov.custom_image {
+                let ok_prefix = img.starts_with("data:image/png;base64,")
+                    || img.starts_with("data:image/webp;base64,");
+                if !ok_prefix || img.len() > 350_000 {
+                    ov.custom_image = None;
                 }
             }
         }

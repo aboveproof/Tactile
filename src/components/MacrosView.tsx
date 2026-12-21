@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from "react";
+import { encodeShareCode, importShareCode, playMacro } from "../api";
 import type { MacroRecord, MacroStep } from "../types";
 import { CustomSelect } from "./CustomSelect";
 import { NumberStepper } from "./NumberStepper";
@@ -7,6 +8,7 @@ interface MacrosViewProps {
   macros: MacroRecord[];
   onSave: (m: MacroRecord) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onImported: () => Promise<void>;
   notify: (msg: string) => void;
 }
 
@@ -14,6 +16,7 @@ export const MacrosView: React.FC<MacrosViewProps> = ({
   macros,
   onSave,
   onDelete,
+  onImported,
   notify,
 }) => {
   const [selectedId, setSelectedId] = useState<string | null>(macros[0]?.id ?? null);
@@ -21,6 +24,7 @@ export const MacrosView: React.FC<MacrosViewProps> = ({
   const [mode, setMode] = useState<string>(macros[0]?.mode ?? "once");
   const [steps, setSteps] = useState<MacroStep[]>(macros[0]?.steps ?? []);
   const [recording, setRecording] = useState(false);
+  const [shareInput, setShareInput] = useState("");
   const lastEventTime = useRef<number>(0);
 
   const loadMacro = (m: MacroRecord) => {
@@ -152,13 +156,30 @@ export const MacrosView: React.FC<MacrosViewProps> = ({
                         {m.steps.length} steps · {m.mode.toUpperCase()}
                       </p>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleDelete(m.id)}
-                      className="font-mono text-[11px] text-[#8C8C96] hover:text-[#E61919]"
-                    >
-                      Delete
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const code = await encodeShareCode("macro", m.id);
+                            await navigator.clipboard.writeText(code);
+                            notify(`Copied share code for ${m.name}`);
+                          } catch (err) {
+                            notify(String(err));
+                          }
+                        }}
+                        className="font-mono text-[11px] text-[#8C8C96] hover:text-[#F2F2F5]"
+                      >
+                        Share
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(m.id)}
+                        className="font-mono text-[11px] text-[#8C8C96] hover:text-[#E61919]"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -203,6 +224,21 @@ export const MacrosView: React.FC<MacrosViewProps> = ({
                 }`}
               >
                 {recording ? "Stop Recording" : "Record Keys"}
+              </button>
+              <button
+                type="button"
+                disabled={steps.length === 0 || recording}
+                onClick={async () => {
+                  try {
+                    const msg = await playMacro(steps);
+                    notify(msg);
+                  } catch (err) {
+                    notify(String(err));
+                  }
+                }}
+                className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] disabled:opacity-40"
+              >
+                Test Play
               </button>
               <button
                 type="button"
@@ -289,6 +325,32 @@ export const MacrosView: React.FC<MacrosViewProps> = ({
             )}
           </div>
         </div>
+      </div>
+
+      <div className="bg-[#111113] border border-[#222226] rounded-xl p-4 flex flex-wrap items-center gap-3">
+        <input
+          value={shareInput}
+          onChange={(e) => setShareInput(e.target.value)}
+          placeholder="Paste TACTILE1:... macro share code"
+          className="flex-1 min-w-[240px] h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5] focus:outline-none focus:border-[#F2F2F5]"
+        />
+        <button
+          type="button"
+          disabled={!shareInput.trim()}
+          onClick={async () => {
+            try {
+              const msg = await importShareCode(shareInput.trim());
+              setShareInput("");
+              await onImported();
+              notify(msg);
+            } catch (err) {
+              notify(String(err));
+            }
+          }}
+          className="h-9 px-4 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] disabled:opacity-40"
+        >
+          Import Macro Code
+        </button>
       </div>
     </div>
   );

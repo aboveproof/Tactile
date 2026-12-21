@@ -3,14 +3,17 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
   ActionResult,
   AppSettings,
+  AudioMixerState,
   CorsairHeadsetTelemetry,
   DeviceConfig,
   DeviceSummary,
   HeadsetActionResult,
   HeadsetConfig,
   MacroRecord,
+  MacroStep,
   ProfileRecord,
   SystemBackends,
+  SystemTelemetry,
   TraySettings,
   UpdateInfo,
 } from "./types";
@@ -94,6 +97,7 @@ export async function saveDeviceOverride(
   deviceId: string,
   customName: string | null,
   customKind: string | null,
+  customImage: string | null,
   hidden: boolean
 ): Promise<string> {
   if (isTauri) {
@@ -101,10 +105,69 @@ export async function saveDeviceOverride(
       deviceId,
       customName,
       customKind,
+      customImage,
       hidden,
     });
   }
   return "Saved customization (preview)";
+}
+
+export async function getSystemTelemetry(): Promise<SystemTelemetry> {
+  if (isTauri) return invoke<SystemTelemetry>("get_system_telemetry");
+  return {
+    cpu_brand: "Preview CPU",
+    cpu_usage: 14.2,
+    core_usages: [12, 18, 9, 21, 15, 11, 16, 12],
+    ram_used_gb: 8.4,
+    ram_total_gb: 32.0,
+    ram_percent: 26.3,
+    uptime_seconds: 14200,
+    os_label: "Web Preview",
+    sensors: [
+      { label: "CPU Package", celsius: 46.5 },
+      { label: "NVMe SSD", celsius: 38.0 },
+    ],
+  };
+}
+
+export async function playMacro(steps: MacroStep[]): Promise<string> {
+  if (isTauri) return invoke<string>("play_macro", { steps });
+  return `Simulated ${steps.length} macro steps (preview)`;
+}
+
+export async function getAudioMixer(): Promise<AudioMixerState> {
+  if (isTauri) return invoke<AudioMixerState>("get_audio_mixer_cmd");
+  return {
+    volume_percent: 75,
+    muted: false,
+    endpoints: [{ id: "preview-0", name: "Default Output Device", is_default: true }],
+    backend: "preview",
+  };
+}
+
+export async function setSystemVolume(percent: number): Promise<string> {
+  if (isTauri) return invoke<string>("set_system_volume_cmd", { percent });
+  return `Set volume ${percent}% (preview)`;
+}
+
+export async function toggleSystemMute(): Promise<string> {
+  if (isTauri) return invoke<string>("toggle_system_mute_cmd");
+  return "Toggled mute (preview)";
+}
+
+export async function setDefaultAudioEndpoint(endpointId: string): Promise<string> {
+  if (isTauri) return invoke<string>("set_default_audio_endpoint_cmd", { endpointId });
+  return `Switched output to ${endpointId} (preview)`;
+}
+
+export async function encodeShareCode(kind: "profile" | "macro", id: string): Promise<string> {
+  if (isTauri) return invoke<string>("encode_share_code", { kind, id });
+  return `TACTILE1:PREVIEW_${kind}_${id}`;
+}
+
+export async function importShareCode(code: string): Promise<string> {
+  if (isTauri) return invoke<string>("import_share_code", { code });
+  return "Imported share code (preview)";
 }
 
 export async function listOsCameras(): Promise<string[]> {
@@ -414,8 +477,8 @@ let mockHeadset: HeadsetConfig = {
 export async function checkUpdates(): Promise<UpdateInfo> {
   if (isTauri) return invoke<UpdateInfo>("check_updates");
   return {
-    current_version: "0.2.1",
-    latest_version: "0.2.1",
+    current_version: "0.3.0",
+    latest_version: "0.3.0",
     update_available: false,
     release_url: "https://github.com/aboveproof/Tactile/releases/latest",
     download_url: null,

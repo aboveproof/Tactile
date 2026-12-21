@@ -1,6 +1,6 @@
 [package]
 name = "tactile"
-version = "0.2.1"
+version = "0.3.0"
 description = "Open-source cross-platform peripheral & audio hub for Linux, Windows, and macOS"
 authors = ["Tactile Contributors"]
 license = "GPL-3.0-only"
@@ -21,3 +21,10 @@ hidapi = "2.6"
 dirs = "5"
 thiserror = "2"
 ureq = { version = "2", features = ["json"] }
+sha2 = "0.10"
+sysinfo = "0.33"
+base64 = "0.22"
+
+[profile.release]
+strip = "symbols"
+opt-level = 3

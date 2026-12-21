@@ -5,14 +5,17 @@ import {
   checkUpdates,
   deleteMacro,
   deleteProfile,
+  encodeShareCode,
   exportStoreJson,
   getAppSettings,
+  getAudioMixer,
   getCloudGistId,
   getDeviceConfig,
   getMacros,
   getProfiles,
   getSystemBackends,
   getTraySettings,
+  importShareCode,
   importStoreJson,
   installUpdate,
   listDevices,
@@ -26,11 +29,14 @@ import {
   selectProfile,
   setAppSettings,
   setButtonMapping,
+  setDefaultAudioEndpoint,
   setOnboardMode,
   setOpenRgbColor,
   setPollingRate,
   setRgbConfig,
+  setSystemVolume,
   setTraySettings,
+  toggleSystemMute,
   windowClose,
   windowMinimize,
   windowToggleMaximize,
@@ -44,6 +50,7 @@ import { HardwareStage } from "./components/HardwareStage";
 import { HeadsetView } from "./components/HeadsetView";
 import { KeyboardView } from "./components/KeyboardView";
 import { MacrosView } from "./components/MacrosView";
+import { MonitorView } from "./components/MonitorView";
 import { NumberStepper } from "./components/NumberStepper";
 import { ToolsView } from "./components/ToolsView";
 import {
@@ -62,6 +69,7 @@ import {
 } from "./components/Icons";
 import type {
   AppSettings,
+  AudioMixerState,
   DeviceConfig,
   DeviceSummary,
   MacroRecord,
@@ -72,7 +80,7 @@ import type {
   UpdateProgress,
 } from "./types";
 
-type NavTab = "devices" | "profiles" | "macros" | "tools" | "audio" | "rgb" | "system";
+type NavTab = "devices" | "profiles" | "macros" | "tools" | "monitor" | "audio" | "rgb" | "system";
 type DeviceSubTab = "assignments" | "sensitivity" | "lighting";
 
 const ACTION_OPTIONS: { value: string; label: string }[] = [
@@ -92,7 +100,7 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
 
 const POLLING_RATES = [125, 250, 500, 1000];
 const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
-const APP_VERSION = "0.2.1";
+const APP_VERSION = "0.3.0";
 
 export default function App() {
   const [nav, setNav] = useState<NavTab>("devices");
@@ -109,6 +117,8 @@ export default function App() {
   const [syncingGist, setSyncingGist] = useState(false);
   const [openRgbColor, setOpenRgbColorState] = useState<string>("#E61919");
   const [backends, setBackends] = useState<SystemBackends | null>(null);
+  const [audioMixer, setAudioMixer] = useState<AudioMixerState | null>(null);
+  const [profileShareInput, setProfileShareInput] = useState<string>("");
   const [traySettings, setTrayState] = useState<TraySettings>({
     close_to_tray: true,
     start_minimized: false,
@@ -144,7 +154,7 @@ export default function App() {
   };
 
   const refreshAll = async () => {
-    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams] = await Promise.all([
+    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams, mixer] = await Promise.all([
       listDevices(),
       getProfiles(),
       getSystemBackends(),
@@ -153,6 +163,7 @@ export default function App() {
       getMacros(),
       getCloudGistId(),
       listOsCameras().catch(() => [] as string[]),
+      getAudioMixer().catch(() => null),
     ]);
     const mergedDevices: DeviceSummary[] = [...devs];
 
@@ -234,6 +245,7 @@ export default function App() {
     setActiveProfileId(actId);
     setProfiles(profs);
     setBackends(sys);
+    setAudioMixer(mixer);
     setTrayState(tray);
     setAppState(settings);
     setMacros(macs);
@@ -367,7 +379,10 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const qTab = params.get("tab") as NavTab | null;
-    if (qTab && ["devices", "profiles", "macros", "tools", "audio", "rgb", "system"].includes(qTab)) {
+    if (
+      qTab &&
+      ["devices", "profiles", "macros", "tools", "monitor", "audio", "rgb", "system"].includes(qTab)
+    ) {
       setNav(qTab);
     }
     const autoOpenFirst = params.get("open") === "first";
@@ -414,9 +429,10 @@ export default function App() {
           "2": "profiles",
           "3": "macros",
           "4": "tools",
-          "5": "audio",
-          "6": "rgb",
-          "7": "system",
+          "5": "monitor",
+          "6": "audio",
+          "7": "rgb",
+          "8": "system",
         };
         if (map[e.key]) {
           e.preventDefault();
@@ -443,10 +459,15 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     let unlistenProfile: (() => void) | undefined;
     let unlistenUpdate: (() => void) | undefined;
+    let unlistenHotplug: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
       listen<string>("navigate-tab", (e) => {
         const tab = e.payload as NavTab;
-        if (["devices", "profiles", "macros", "tools", "audio", "rgb", "system"].includes(tab)) {
+        if (
+          ["devices", "profiles", "macros", "tools", "monitor", "audio", "rgb", "system"].includes(
+            tab
+          )
+        ) {
           setNav(tab);
           if (tab !== "devices") setSelectedDevice(null);
         }
@@ -469,6 +490,13 @@ export default function App() {
         if (cancelled) fn();
         else unlistenUpdate = fn;
       });
+      listen("usb-devices-changed", () => {
+        void refreshAll();
+        notify("USB hardware updated");
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenHotplug = fn;
+      });
     }
     return () => {
       cancelled = true;
@@ -478,6 +506,7 @@ export default function App() {
       if (unlisten) unlisten();
       if (unlistenProfile) unlistenProfile();
       if (unlistenUpdate) unlistenUpdate();
+      if (unlistenHotplug) unlistenHotplug();
       rgbTimersRef.current.forEach((t) => window.clearTimeout(t));
       rgbTimersRef.current.clear();
     };
@@ -690,9 +719,10 @@ export default function App() {
         ["profiles", "Profiles", "Ctrl+2"],
         ["macros", "Macros", "Ctrl+3"],
         ["tools", "Tools", "Ctrl+4"],
-        ["audio", "Audio", "Ctrl+5"],
-        ["rgb", "OpenRGB", "Ctrl+6"],
-        ["system", "Settings", "Ctrl+7"],
+        ["monitor", "Monitor", "Ctrl+5"],
+        ["audio", "Audio", "Ctrl+6"],
+        ["rgb", "OpenRGB", "Ctrl+7"],
+        ["system", "Settings", "Ctrl+8"],
       ] as [NavTab, string, string][]
     ).map(([tab, label, hint]) => ({
       id: `nav-${tab}`,
@@ -744,6 +774,7 @@ export default function App() {
                 ["profiles", "Profiles"],
                 ["macros", "Macros"],
                 ["tools", "Tools"],
+                ["monitor", "Monitor"],
                 ["audio", "Audio"],
                 ["rgb", "OpenRGB"],
                 ["system", "Settings"],
@@ -969,6 +1000,7 @@ export default function App() {
                         productId={dev.product_id}
                         vendorId={dev.vendor_id}
                         kind={dev.kind}
+                        customImage={dev.custom_image}
                       />
                     </div>
 
@@ -1166,6 +1198,7 @@ export default function App() {
                     productId={selectedDevice.product_id}
                     vendorId={selectedDevice.vendor_id}
                     kind={selectedDevice.kind}
+                    customImage={selectedDevice.custom_image}
                     buttons={config.buttons}
                     selectedButtonId={selectedButtonId}
                     onSelectButton={setSelectedButtonId}
@@ -1488,11 +1521,15 @@ export default function App() {
               const next = await deleteMacro(id);
               setMacros(next);
             }}
+            onImported={refreshAll}
             notify={notify}
           />
         )}
 
-        {/* TOOLS (HZ TESTER, SWITCH TESTER, EDPI) */}
+        {/* MONITOR (CPU, RAM, THERMALS, BATTERIES) */}
+        {nav === "monitor" && <MonitorView devices={devices} />}
+
+        {/* TOOLS (HZ TESTER, SWITCH TESTER, EDPI, CPI, REACTION) */}
         {nav === "tools" && (
           <ToolsView activeDpi={config?.dpi_stages[config.active_stage] ?? devices[0]?.active_dpi ?? 800} />
         )}
@@ -1538,6 +1575,21 @@ export default function App() {
                             ACTIVE
                           </span>
                         )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const code = await encodeShareCode("profile", p.id);
+                              await navigator.clipboard.writeText(code);
+                              notify(`Copied share code for ${p.name}`);
+                            } catch (err) {
+                              notify(String(err));
+                            }
+                          }}
+                          className="font-mono text-[11px] text-[#8C8C96] hover:text-[#F2F2F5]"
+                        >
+                          Share
+                        </button>
                         {profiles.length > 1 && (
                           <button
                             type="button"
@@ -1595,16 +1647,42 @@ export default function App() {
                 Save Profile
               </button>
             </div>
+
+            <div className="bg-[#111113] border border-[#222226] rounded-xl p-4 flex flex-wrap items-center gap-3">
+              <input
+                value={profileShareInput}
+                onChange={(e) => setProfileShareInput(e.target.value)}
+                placeholder="Paste TACTILE1:... profile share code"
+                className="flex-1 min-w-[240px] h-9 px-3 rounded-lg bg-[#0B0B0C] border border-[#26262C] font-mono text-xs text-[#F2F2F5] focus:outline-none focus:border-[#F2F2F5]"
+              />
+              <button
+                type="button"
+                disabled={!profileShareInput.trim()}
+                onClick={async () => {
+                  try {
+                    const msg = await importShareCode(profileShareInput.trim());
+                    setProfileShareInput("");
+                    await refreshAll();
+                    notify(msg);
+                  } catch (err) {
+                    notify(String(err));
+                  }
+                }}
+                className="h-9 px-4 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] text-xs font-medium text-[#F2F2F5] disabled:opacity-40"
+              >
+                Import Share Code
+              </button>
+            </div>
           </div>
         )}
 
-        {/* AUDIO / PIPEWIRE */}
+        {/* AUDIO / PIPEWIRE & MIXER */}
         {nav === "audio" && (
-          <div className="max-w-5xl mx-auto p-8 space-y-6">
+          <div className="max-w-5xl w-full mx-auto p-8 space-y-6">
             <div className="flex items-end justify-between border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
-                  PIPEWIRE + EASYEFFECTS DSP
+                  SYSTEM MIXER · PIPEWIRE + EASYEFFECTS DSP
                 </p>
                 <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1 flex items-center gap-3">
                   <IconWaveform className="w-5 h-5" />
@@ -1614,9 +1692,103 @@ export default function App() {
               <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#86868F]">
                 {backends?.audio.pipewire_available
                   ? "PIPEWIRE ONLINE"
-                  : `HOST: ${backends?.os ?? "..."} (LINUX DSP)`}
+                  : `HOST: ${backends?.os ?? "..."}`}
               </span>
             </div>
+
+            {audioMixer && (
+              <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226]">
+                <div className="px-4 py-2.5 bg-[#0E0E10] flex items-center justify-between font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                  <span>System Audio Mixer ({audioMixer.backend})</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const msg = await toggleSystemMute();
+                        notify(msg);
+                        await refreshAll();
+                      } catch (err) {
+                        notify(String(err));
+                      }
+                    }}
+                    className={`h-7 px-3 rounded-md font-mono text-[11px] font-semibold border ${
+                      audioMixer.muted
+                        ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                        : "bg-[#0B0B0C] border-[#26262C] text-[#F2F2F5] hover:border-[#F2F2F5]"
+                    }`}
+                  >
+                    {audioMixer.muted ? "UNMUTE" : "MUTE MASTER"}
+                  </button>
+                </div>
+                {audioMixer.volume_percent !== null && (
+                  <div className="p-4 flex items-center justify-between gap-4">
+                    <span className="text-sm text-[#F2F2F5]">Master Output Volume</span>
+                    <div className="flex items-center gap-3 w-64">
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={audioMixer.volume_percent}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setAudioMixer({ ...audioMixer, volume_percent: v });
+                        }}
+                        onPointerUp={async (e) => {
+                          try {
+                            const msg = await setSystemVolume(
+                              Number((e.target as HTMLInputElement).value)
+                            );
+                            notify(msg);
+                          } catch (err) {
+                            notify(String(err));
+                          }
+                        }}
+                        className="hw-slider flex-1"
+                      />
+                      <span className="font-mono text-xs text-[#F2F2F5] w-10 text-right tabular">
+                        {audioMixer.volume_percent}%
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {audioMixer.endpoints.length > 0 && (
+                  <div className="p-4 space-y-2">
+                    <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                      Detected Audio Endpoints ({audioMixer.endpoints.length})
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {audioMixer.endpoints.map((ep) => (
+                        <button
+                          key={ep.id}
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const msg = await setDefaultAudioEndpoint(ep.id);
+                              notify(msg);
+                              await refreshAll();
+                            } catch (err) {
+                              notify(String(err));
+                            }
+                          }}
+                          className={`px-3.5 py-2.5 rounded-lg border text-left text-xs flex items-center justify-between gap-2 transition-colors ${
+                            ep.is_default
+                              ? "bg-[#161619] border-[#E61919]/60 text-[#F2F2F5]"
+                              : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6] hover:text-[#F2F2F5]"
+                          }`}
+                        >
+                          <span className="truncate">{ep.name}</span>
+                          {ep.is_default && (
+                            <span className="font-mono text-[10px] text-[#E61919] shrink-0">
+                              ACTIVE
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {(backends?.audio.presets ?? []).map((preset) => {

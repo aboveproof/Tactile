@@ -9,6 +9,7 @@ export interface DeviceSummary {
   connected: boolean;
   wireless: boolean;
   recognized: boolean;
+  custom_image?: string | null;
   battery_percent: number | null;
   onboard_mode: boolean;
   active_dpi: number;
@@ -159,6 +160,36 @@ export interface UpdateProgress {
   downloaded: number;
   total: number;
   percent: number;
+}
+
+export interface TempSensor {
+  label: string;
+  celsius: number;
+}
+
+export interface SystemTelemetry {
+  cpu_brand: string;
+  cpu_usage: number;
+  core_usages: number[];
+  ram_used_gb: number;
+  ram_total_gb: number;
+  ram_percent: number;
+  uptime_seconds: number;
+  os_label: string;
+  sensors: TempSensor[];
+}
+
+export interface AudioEndpoint {
+  id: string;
+  name: string;
+  is_default: boolean;
+}
+
+export interface AudioMixerState {
+  volume_percent: number | null;
+  muted: boolean;
+  endpoints: AudioEndpoint[];
+  backend: string;
 }
 
 export interface SystemBackends {

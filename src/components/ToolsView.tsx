@@ -162,6 +162,52 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
   const [toGame, setToGame] = useState<string>("valorant");
   const [sensInput, setSensInput] = useState<number>(1.25);
 
+  // True DPI / CPI Analyzer
+  const [cpiDistanceCm, setCpiDistanceCm] = useState(10);
+  const [cpiDragging, setCpiDragging] = useState(false);
+  const [cpiCounts, setCpiCounts] = useState(0);
+  const cpiOriginX = useRef<number | null>(null);
+
+  // Click Reaction Time Tester
+  const [rxState, setRxState] = useState<"idle" | "waiting" | "ready" | "early">("idle");
+  const [rxTimes, setRxTimes] = useState<number[]>([]);
+  const rxStartRef = useRef<number>(0);
+  const rxTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rxTimerRef.current) window.clearTimeout(rxTimerRef.current);
+    };
+  }, []);
+
+  const measuredDpi =
+    cpiCounts > 0 && cpiDistanceCm > 0 ? Math.round(cpiCounts / (cpiDistanceCm / 2.54)) : 0;
+  const dpiDiffPct =
+    measuredDpi > 0 && activeDpi > 0 ? (((measuredDpi - activeDpi) / activeDpi) * 100).toFixed(1) : "0.0";
+
+  const handleRxClick = () => {
+    if (rxState === "idle" || rxState === "early") {
+      setRxState("waiting");
+      const delay = 1400 + Math.floor(Math.random() * 2400);
+      if (rxTimerRef.current) window.clearTimeout(rxTimerRef.current);
+      rxTimerRef.current = window.setTimeout(() => {
+        rxStartRef.current = performance.now();
+        setRxState("ready");
+      }, delay);
+    } else if (rxState === "waiting") {
+      if (rxTimerRef.current) window.clearTimeout(rxTimerRef.current);
+      setRxState("early");
+    } else if (rxState === "ready") {
+      const ms = Math.round(performance.now() - rxStartRef.current);
+      setRxTimes((prev) => [...prev.slice(-4), ms]);
+      setRxState("idle");
+    }
+  };
+
+  const rxAvg =
+    rxTimes.length > 0 ? Math.round(rxTimes.reduce((a, b) => a + b, 0) / rxTimes.length) : 0;
+  const rxBest = rxTimes.length > 0 ? Math.min(...rxTimes) : 0;
+
   useEffect(() => {
     if (activeDpi > 0) setDpiInput(activeDpi);
   }, [activeDpi]);
@@ -368,6 +414,107 @@ export const ToolsView: React.FC<ToolsViewProps> = ({ activeDpi }) => {
             </dd>
           </div>
         </dl>
+      </div>
+
+      {/* Row 3: True DPI / CPI Analyzer + Reaction Time Tester */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="bg-[#111113] border border-[#222226] rounded-xl p-6 space-y-4">
+          <div className="flex items-start justify-between gap-4 border-b border-[#222226] pb-3">
+            <div>
+              <h2 className="text-sm font-semibold text-[#F2F2F5]">True DPI / CPI Accuracy Analyzer</h2>
+              <p className="text-xs text-[#8C8C96] mt-0.5">
+                Hold left click and drag your mouse straight across a measured distance.
+              </p>
+            </div>
+            <NumberStepper
+              ariaLabel="Target distance cm"
+              value={cpiDistanceCm}
+              min={2}
+              max={30}
+              step={1}
+              onChange={setCpiDistanceCm}
+              className="w-28"
+            />
+          </div>
+
+          <div
+            onMouseDown={(e) => {
+              if (e.button !== 0) return;
+              cpiOriginX.current = e.clientX;
+              setCpiCounts(0);
+              setCpiDragging(true);
+            }}
+            onMouseMove={(e) => {
+              if (!cpiDragging || cpiOriginX.current === null) return;
+              setCpiCounts(Math.abs(e.clientX - cpiOriginX.current));
+            }}
+            onMouseUp={() => setCpiDragging(false)}
+            onMouseLeave={() => setCpiDragging(false)}
+            className={`h-24 rounded-lg border flex flex-col items-center justify-center cursor-ew-resize select-none transition-colors ${
+              cpiDragging
+                ? "border-[#E61919] bg-[#1A0D0E]"
+                : "border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5]"
+            }`}
+          >
+            <span className="font-mono text-lg font-semibold text-[#F2F2F5] tabular">
+              {measuredDpi > 0 ? `${measuredDpi} DPI` : `Drag ${cpiDistanceCm} cm horizontally`}
+            </span>
+            <span className="font-mono text-[11px] text-[#8C8C96] mt-0.5 tabular">
+              {cpiCounts} px · {measuredDpi > 0 ? `${dpiDiffPct}% vs ${activeDpi} DPI` : "Set ruler distance above"}
+            </span>
+          </div>
+        </div>
+
+        <div className="bg-[#111113] border border-[#222226] rounded-xl p-6 space-y-4">
+          <div className="flex items-start justify-between gap-4 border-b border-[#222226] pb-3">
+            <div>
+              <h2 className="text-sm font-semibold text-[#F2F2F5]">Click Reaction Tester</h2>
+              <p className="text-xs text-[#8C8C96] mt-0.5">
+                Click the pad as soon as it flashes white. Tracks last 5 trials.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (rxTimerRef.current) window.clearTimeout(rxTimerRef.current);
+                setRxState("idle");
+                setRxTimes([]);
+              }}
+              className="h-8 px-3 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] font-mono text-[11px] text-[#B4B4BE]"
+            >
+              Reset
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onMouseDown={handleRxClick}
+            className={`w-full h-24 rounded-lg border font-mono text-sm font-semibold transition-colors ${
+              rxState === "ready"
+                ? "bg-[#F2F2F5] border-[#F2F2F5] text-[#0B0B0C]"
+                : rxState === "waiting"
+                ? "bg-[#1A0D0E] border-[#E61919] text-[#F2F2F5]"
+                : "bg-[#0B0B0C] border-[#26262C] text-[#B4B4BE] hover:border-[#F2F2F5]"
+            }`}
+          >
+            {rxState === "idle" && "Click to Start"}
+            {rxState === "waiting" && "Wait for White..."}
+            {rxState === "ready" && "CLICK NOW!"}
+            {rxState === "early" && "Too Early — Click to Retry"}
+          </button>
+
+          <div className="flex items-center justify-between font-mono text-xs text-[#9A9AA6] tabular">
+            <span>
+              AVG <b className="text-[#F2F2F5]">{rxAvg > 0 ? `${rxAvg} ms` : "—"}</b>
+            </span>
+            <span>
+              BEST <b className="text-[#F2F2F5]">{rxBest > 0 ? `${rxBest} ms` : "—"}</b>
+            </span>
+            <span>
+              TRIALS <b className="text-[#F2F2F5]">{rxTimes.length}/5</b>
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );

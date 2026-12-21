@@ -77,6 +77,7 @@ pub struct DeviceSummary {
     pub connected: bool,
     pub wireless: bool,
     pub recognized: bool,
+    pub custom_image: Option<String>,
     pub battery_percent: Option<u8>,
     pub onboard_mode: bool,
     pub active_dpi: u16,
@@ -182,6 +183,21 @@ pub fn known_usb_device(vid: u16, pid: u16) -> Option<(&'static str, &'static st
         (0x057E, 0x2009) => Some(("Nintendo Switch Pro Controller", "Nintendo", "gamepad", true)),
         _ => None,
     }
+}
+
+/// Lightweight USB VID:PID set for background hotplug detection (zero device opens).
+pub fn usb_device_signature() -> Vec<(u16, u16)> {
+    let mut list: Vec<(u16, u16)> = Vec::new();
+    if let Ok(api) = HidApi::new() {
+        for info in api.device_list() {
+            let key = (info.vendor_id(), info.product_id());
+            if !list.contains(&key) {
+                list.push(key);
+            }
+        }
+    }
+    list.sort_unstable();
+    list
 }
 
 /// Enumerate connected Logitech HID++ 2.0 and multi-brand USB HID peripherals via hidapi.
@@ -351,6 +367,7 @@ pub fn enumerate_hid_devices(
                 format!("usb-{:04x}-{:04x}", vid, pid)
             };
 
+            let mut custom_image = None;
             if let Some(ov) = overrides.get(&id) {
                 if ov.hidden {
                     continue;
@@ -361,6 +378,7 @@ pub fn enumerate_hid_devices(
                 if let Some(ref ck) = ov.custom_kind {
                     kind = ck.clone();
                 }
+                custom_image = ov.custom_image.clone();
             }
 
             let cfg = configs.get(&id);
@@ -408,6 +426,7 @@ pub fn enumerate_hid_devices(
                 connected: true,
                 wireless,
                 recognized,
+                custom_image,
                 battery_percent,
                 onboard_mode: cfg.map(|c| c.onboard_mode).unwrap_or(true),
                 active_dpi,
@@ -438,6 +457,7 @@ pub fn enumerate_hid_devices(
             connected: false,
             wireless: false,
             recognized: true,
+            custom_image: None,
             battery_percent: None,
             onboard_mode: cfg.map(|c| c.onboard_mode).unwrap_or(true),
             active_dpi,

@@ -20,12 +20,14 @@ export const DeviceCustomizeModal: React.FC<DeviceCustomizeModalProps> = ({
 }) => {
   const [customName, setCustomName] = useState(device?.name ?? "");
   const [customKind, setCustomKind] = useState(device?.kind ?? "mouse");
+  const [customImage, setCustomImage] = useState<string | null>(device?.custom_image ?? null);
   const [saving, setSaving] = useState(false);
 
   React.useEffect(() => {
     if (device) {
       setCustomName(device.name);
       setCustomKind(device.kind);
+      setCustomImage(device.custom_image ?? null);
     }
   }, [device]);
 
@@ -34,6 +36,27 @@ export const DeviceCustomizeModal: React.FC<DeviceCustomizeModalProps> = ({
   const vidHex = device.vendor_id.toString(16).toUpperCase().padStart(4, "0");
   const pidHex = device.product_id.toString(16).toUpperCase().padStart(4, "0");
 
+  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!["image/png", "image/webp"].includes(file.type)) {
+      notify("Pick a .png or .webp image");
+      return;
+    }
+    if (file.size > 250 * 1024) {
+      notify("Image must be under 250 KB");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setCustomImage(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
   const handleSave = async () => {
     setSaving(true);
     try {
@@ -41,6 +64,7 @@ export const DeviceCustomizeModal: React.FC<DeviceCustomizeModalProps> = ({
         device.id,
         customName.trim() || null,
         customKind,
+        customImage,
         false
       );
       await onSaved();
@@ -56,7 +80,7 @@ export const DeviceCustomizeModal: React.FC<DeviceCustomizeModalProps> = ({
   const handleHide = async () => {
     setSaving(true);
     try {
-      await saveDeviceOverride(device.id, null, null, true);
+      await saveDeviceOverride(device.id, null, null, null, true);
       await onSaved();
       notify(`Hidden ${device.name}`);
       onClose();
@@ -154,6 +178,25 @@ export const DeviceCustomizeModal: React.FC<DeviceCustomizeModalProps> = ({
               onChange={setCustomKind}
               className="w-full"
             />
+          </div>
+
+          <div>
+            <label className="text-xs text-[#9A9AA6] block mb-1.5">Custom Photo (.png / .webp, max 250 KB)</label>
+            <div className="flex items-center gap-2">
+              <label className="h-9 px-3.5 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] text-xs text-[#F2F2F5] inline-flex items-center cursor-pointer">
+                {customImage ? "Replace Photo" : "Upload Photo"}
+                <input type="file" accept="image/png,image/webp" onChange={handleImagePick} className="hidden" />
+              </label>
+              {customImage && (
+                <button
+                  type="button"
+                  onClick={() => setCustomImage(null)}
+                  className="h-9 px-3 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#E61919] text-xs text-[#9A9AA6] hover:text-[#E61919]"
+                >
+                  Clear Photo
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="pt-2 flex flex-wrap items-center justify-between gap-2 border-t border-[#222226]">

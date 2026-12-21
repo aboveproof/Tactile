@@ -6,6 +6,7 @@ interface HardwareStageProps {
   productId: number;
   vendorId?: number;
   kind?: string;
+  customImage?: string | null;
   buttons?: ButtonMapping[];
   selectedButtonId?: number | null;
   onSelectButton?: (buttonId: number) => void;
@@ -206,13 +207,16 @@ export const HardwareStage: React.FC<HardwareStageProps> = ({
   productId,
   vendorId = 0,
   kind = "mouse",
+  customImage = null,
   buttons = [],
   selectedButtonId = null,
   onSelectButton,
   compact = false,
 }) => {
   const [angle, setAngle] = useState<"top" | "side">("top");
-  const imgSrc = resolveDeviceImage(productId, compact ? "top" : angle, vendorId, kind, deviceName);
+  const imgSrc =
+    customImage ||
+    resolveDeviceImage(productId, compact ? "top" : angle, vendorId, kind, deviceName);
   const isG502 = vendorId === 0x046d && (productId === 0xc08b || productId === 0xc07d || productId === 0xc332);
   const hotspots = angle === "top" ? TOP_HOTSPOTS : SIDE_HOTSPOTS;
 
