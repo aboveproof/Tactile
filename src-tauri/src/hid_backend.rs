@@ -260,10 +260,16 @@ pub fn enumerate_hid_devices(
                     continue;
                 }
             }
-            if seen_keys.contains(&(vid, pid)) {
+            // Corsair Void Elite Wireless exposes audio on 0x0A50 and HID control on 0x0A51: merge into one card
+            let canonical_pid = if vid == 0x1B1C && pid == 0x0A51 {
+                0x0A50
+            } else {
+                pid
+            };
+            if seen_keys.contains(&(vid, canonical_pid)) {
                 continue;
             }
-            seen_keys.push((vid, pid));
+            seen_keys.push((vid, canonical_pid));
 
             let vendor_name = known_other
                 .map(|(_, v, _, _)| v)

@@ -23,6 +23,7 @@ import {
   importStoreJson,
   installUpdate,
   listDevices,
+  listGlobalHotkeys,
   listOsCameras,
   listRunningApps,
   openConfigFolder,
@@ -30,10 +31,13 @@ import {
   pullCloudGist,
   pushCloudGist,
   resetDeviceConfig,
+  sampleScreenAmbient,
   saveMacro,
   saveProfile,
   selectAudioPreset,
   selectProfile,
+  setAppAudioMute,
+  setAppAudioVolume,
   setAppSettings,
   setButtonMapping,
   setDefaultAudioEndpoint,
@@ -94,6 +98,7 @@ import type {
   AudioMixerState,
   DeviceConfig,
   DeviceSummary,
+  GlobalHotkeyBinding,
   MacroRecord,
   OsMouseSettings,
   ProfileRecord,
@@ -179,7 +184,11 @@ export default function App() {
   const [runningApps, setRunningApps] = useState<string[]>([]);
   const [scanningApps, setScanningApps] = useState(false);
   const [undoStack, setUndoStack] = useState<DeviceConfig[]>([]);
-  const [rgbEffectMode, setRgbEffectMode] = useState<"static" | "cpu-reactive" | "rainbow">("static");
+  const [rgbEffectMode, setRgbEffectMode] = useState<"static" | "screen-sync" | "cpu-reactive" | "rainbow">("static");
+  const [globalHotkeys, setGlobalHotkeys] = useState<GlobalHotkeyBinding[]>([]);
+  const [sniperDpi, setSniperDpi] = useState<number>(400);
+  const [sniperActive, setSniperActive] = useState<boolean>(false);
+  const [curvePreset, setCurvePreset] = useState<"linear" | "micro" | "flick">("linear");
   const [toasts, setToasts] = useState<{ id: number; text: string }[]>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const openReqRef = useRef(0);
@@ -311,7 +320,9 @@ export default function App() {
       if (!alive) return;
       try {
         let hex = "#3B82F6";
-        if (rgbEffectMode === "cpu-reactive") {
+        if (rgbEffectMode === "screen-sync") {
+          hex = await sampleScreenAmbient();
+        } else if (rgbEffectMode === "cpu-reactive") {
           const t = await getSystemTelemetry();
           if (t.cpu_usage >= 75) hex = "#E61919";
           else if (t.cpu_usage >= 50) hex = "#F59E0B";
@@ -324,12 +335,18 @@ export default function App() {
         setOpenRgbColorState(hex);
         await setOpenRgbColor(null, hex);
       } catch {
-        // Ignore transient OpenRGB socket errors
+        // Ignore transient OpenRGB or capture errors
       }
     };
 
     void tick();
-    const timer = window.setInterval(() => void tick(), rgbEffectMode === "cpu-reactive" ? 2500 : 1200);
+    const delay =
+      rgbEffectMode === "screen-sync"
+        ? 550
+        : rgbEffectMode === "cpu-reactive"
+        ? 2500
+        : 1200;
+    const timer = window.setInterval(() => void tick(), delay);
     return () => {
       alive = false;
       window.clearInterval(timer);
@@ -337,7 +354,7 @@ export default function App() {
   }, [rgbEffectMode, backends?.openrgb.connected]);
 
   const refreshAll = async () => {
-    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams, mixer, cfgDir, ver, mouseOs] = await Promise.all([
+    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams, mixer, cfgDir, ver, mouseOs, hks] = await Promise.all([
       listDevices(),
       getProfiles(),
       getSystemBackends(),
@@ -350,8 +367,10 @@ export default function App() {
       getConfigDirPath().catch(() => ""),
       getAppVersion().catch(() => ""),
       getOsMouseSettings().catch(() => null),
+      listGlobalHotkeys().catch(() => [] as GlobalHotkeyBinding[]),
     ]);
     if (mouseOs) setOsMouse(mouseOs);
+    setGlobalHotkeys(hks);
     windowIsMaximized().then(setIsMaximized).catch(() => {});
     const mergedDevices: DeviceSummary[] = [...devs];
 
@@ -687,6 +706,14 @@ export default function App() {
         if (cancelled) fn();
         else unlistenUpdate = fn;
       });
+      let unlistenHotkey: (() => void) | undefined;
+      listen<string>("global-hotkey-triggered", (e) => {
+        notify(e.payload);
+        void refreshAll();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenHotkey = fn;
+      });
       listen("usb-devices-changed", () => {
         void refreshAll();
         notify("USB hardware updated");
@@ -694,6 +721,7 @@ export default function App() {
         if (cancelled) fn();
         else unlistenHotplug = fn;
       });
+      void unlistenHotkey;
     }
     return () => {
       cancelled = true;
@@ -1693,6 +1721,110 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Sniper DPI Shift & Sensitivity Curve */}
+                  <div className="p-6 space-y-4">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                          PRECISION SHIFT &amp; RESPONSE CURVE
+                        </p>
+                        <h3 className="text-base font-semibold uppercase mt-0.5">
+                          SNIPER DPI &amp; CURVE
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next = !sniperActive;
+                          setSniperActive(next);
+                          const targetDpi = next
+                            ? sniperDpi
+                            : config.dpi_stages[config.active_stage] ?? 800;
+                          const res = await applyDpiConfig(
+                            config.device_id,
+                            next ? [targetDpi] : config.dpi_stages,
+                            next ? 0 : config.active_stage
+                          );
+                          notify(
+                            next
+                              ? `Sniper Shift active (${sniperDpi} DPI)`
+                              : res.message
+                          );
+                        }}
+                        className={`h-8 px-3.5 rounded-lg font-mono text-[11px] font-semibold uppercase border transition-colors ${
+                          sniperActive
+                            ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                            : "bg-[#0B0B0C] border-[#26262C] text-[#F2F2F5] hover:border-[#F2F2F5]"
+                        }`}
+                      >
+                        {sniperActive ? `SNIPER ON (${sniperDpi})` : `TEST ${sniperDpi} DPI`}
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between font-mono text-[11px] text-[#9A9AA6] tabular">
+                        <span>SNIPER SHIFT TARGET</span>
+                        <span className="text-[#F2F2F5] font-semibold">{sniperDpi} DPI</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={200}
+                        max={1600}
+                        step={50}
+                        value={sniperDpi}
+                        onChange={(e) => setSniperDpi(Number(e.target.value))}
+                        className="hw-slider"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      {(
+                        [
+                          ["linear", "Raw 1:1 Linear"],
+                          ["micro", "Micro-Aim"],
+                          ["flick", "Fast Flick"],
+                        ] as const
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => {
+                            setCurvePreset(id);
+                            if (id === "linear" && osMouse?.supported) {
+                              void handleUpdateOsMouse(false, 10);
+                            }
+                          }}
+                          className={`flex-1 h-7 rounded-md font-mono text-[10px] border transition-colors ${
+                            curvePreset === id
+                              ? "bg-[#F2F2F5] border-[#F2F2F5] text-[#0B0B0C] font-semibold"
+                              : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6] hover:text-[#F2F2F5]"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <svg
+                      viewBox="0 0 260 72"
+                      className="w-full h-18 rounded-lg bg-[#0B0B0C] border border-[#1E1E24] block"
+                    >
+                      <line x1="0" y1="68" x2="260" y2="6" stroke="#22222A" strokeWidth="1" strokeDasharray="3 3" />
+                      <path
+                        d={
+                          curvePreset === "linear"
+                            ? "M 4 68 L 256 6"
+                            : curvePreset === "micro"
+                            ? "M 4 68 Q 140 62 256 6"
+                            : "M 4 68 Q 95 16 256 6"
+                        }
+                        fill="none"
+                        stroke="#E61919"
+                        strokeWidth="2"
+                      />
+                    </svg>
+                  </div>
+
                   {osMouse && osMouse.supported && (
                     <div className="p-6 space-y-4">
                       <div className="flex items-start justify-between gap-4">
@@ -2194,6 +2326,93 @@ export default function App() {
                     </div>
                   </div>
                 )}
+                {audioMixer.app_sessions && audioMixer.app_sessions.length > 0 && (
+                  <div className="p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                        Per-App Audio Mixer ({audioMixer.app_sessions.length} Active Apps)
+                      </p>
+                      <button
+                        type="button"
+                        onClick={refreshAll}
+                        className="font-mono text-[10px] text-[#8C8C96] hover:text-[#F2F2F5]"
+                      >
+                        Refresh Sessions
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {audioMixer.app_sessions.map((app) => (
+                        <div
+                          key={app.id}
+                          className="p-3 rounded-lg bg-[#0B0B0C] border border-[#222226] space-y-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-[#F2F2F5] truncate">
+                              {app.name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const nextMute = !app.muted;
+                                setAudioMixer({
+                                  ...audioMixer,
+                                  app_sessions: audioMixer.app_sessions.map((s) =>
+                                    s.id === app.id ? { ...s, muted: nextMute } : s
+                                  ),
+                                });
+                                try {
+                                  notify(await setAppAudioMute(app.id, nextMute));
+                                } catch (err) {
+                                  notify(String(err));
+                                }
+                              }}
+                              className={`h-6 px-2 rounded font-mono text-[10px] border ${
+                                app.muted
+                                  ? "bg-[#E61919] border-[#E61919] text-[#F2F2F5]"
+                                  : "bg-[#111113] border-[#26262C] text-[#9A9AA6] hover:text-[#F2F2F5]"
+                              }`}
+                            >
+                              {app.muted ? "MUTED" : "MUTE"}
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <input
+                              type="range"
+                              min={0}
+                              max={100}
+                              value={app.volume_percent}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                setAudioMixer({
+                                  ...audioMixer,
+                                  app_sessions: audioMixer.app_sessions.map((s) =>
+                                    s.id === app.id ? { ...s, volume_percent: v } : s
+                                  ),
+                                });
+                              }}
+                              onPointerUp={async (e) => {
+                                try {
+                                  notify(
+                                    await setAppAudioVolume(
+                                      app.id,
+                                      Number((e.target as HTMLInputElement).value)
+                                    )
+                                  );
+                                } catch (err) {
+                                  notify(String(err));
+                                }
+                              }}
+                              className="hw-slider flex-1"
+                            />
+                            <span className="font-mono text-[11px] text-[#F2F2F5] w-9 text-right tabular">
+                              {app.volume_percent}%
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 {audioMixer.endpoints.length > 0 && (
                   <div className="p-4 space-y-2">
                     <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96]">
@@ -2335,6 +2554,7 @@ export default function App() {
                     {(
                       [
                         ["static", "Static"],
+                        ["screen-sync", "Screen Sync"],
                         ["cpu-reactive", "CPU Reactive"],
                         ["rainbow", "Rainbow"],
                       ] as const
@@ -2875,6 +3095,32 @@ export default function App() {
                 </dd>
               </div>
             </dl>
+
+            {globalHotkeys.length > 0 && (
+              <div className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden">
+                <div className="px-4 py-2.5 bg-[#0E0E10] border-b border-[#222226] flex items-center justify-between">
+                  <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                    System-Wide Global Hotkeys (Works In-Game)
+                  </span>
+                  <span className="font-mono text-[10px] text-[#10B981]">
+                    {globalHotkeys.some((h) => h.active) ? "REGISTERED" : "WINDOWS ONLY"}
+                  </span>
+                </div>
+                <div className="divide-y divide-[#1E1E24]">
+                  {globalHotkeys.map((hk) => (
+                    <div key={hk.id} className="px-4 py-3 flex items-center justify-between gap-4">
+                      <div>
+                        <p className="text-xs font-medium text-[#F2F2F5]">{hk.description}</p>
+                        <p className="font-mono text-[10px] text-[#8C8C96] mt-0.5">{hk.action}</p>
+                      </div>
+                      <kbd className="px-2.5 py-1 rounded-md bg-[#0B0B0C] border border-[#26262C] font-mono text-[11px] text-[#F2F2F5]">
+                        {hk.shortcut}
+                      </kbd>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </main>

@@ -23,6 +23,18 @@ pub struct ProcessMetric {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct GpuTelemetry {
+    pub name: String,
+    pub utilization_percent: Option<f32>,
+    pub vram_used_mb: Option<f32>,
+    pub vram_total_mb: Option<f32>,
+    pub temp_celsius: Option<f32>,
+    pub fan_percent: Option<u8>,
+    pub power_watts: Option<f32>,
+    pub backend: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct SystemTelemetry {
     pub cpu_brand: String,
     pub cpu_usage: f32,
@@ -34,6 +46,7 @@ pub struct SystemTelemetry {
     pub os_label: String,
     pub sensors: Vec<TempSensor>,
     pub top_processes: Vec<ProcessMetric>,
+    pub gpu: Option<GpuTelemetry>,
 }
 
 static SYS_STATE: OnceLock<Mutex<System>> = OnceLock::new();
@@ -160,6 +173,7 @@ pub fn read_system_telemetry() -> SystemTelemetry {
     sensors.sort_by(|a, b| a.label.cmp(&b.label));
 
     let os_label = System::long_os_version().unwrap_or_else(|| std::env::consts::OS.to_string());
+    let gpu = read_gpu_telemetry();
 
     SystemTelemetry {
         cpu_brand,
@@ -172,7 +186,106 @@ pub fn read_system_telemetry() -> SystemTelemetry {
         os_label,
         sensors,
         top_processes,
+        gpu,
     }
+}
+
+fn parse_opt_f32(raw: &str) -> Option<f32> {
+    let s = raw.trim();
+    if s.is_empty() || s.eq_ignore_ascii_case("[N/A]") || s.eq_ignore_ascii_case("N/A") {
+        return None;
+    }
+    s.parse::<f32>().ok().filter(|v| v.is_finite())
+}
+
+fn read_gpu_telemetry() -> Option<GpuTelemetry> {
+    // 1. NVIDIA nvidia-smi (Windows & Linux)
+    let mut cmd = std::process::Command::new("nvidia-smi");
+    cmd.args([
+        "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,fan.speed,power.draw",
+        "--format=csv,noheader,nounits",
+    ]);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            let line = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let cols: Vec<&str> = line.split(',').collect();
+            if cols.len() >= 7 {
+                return Some(GpuTelemetry {
+                    name: cols[0].trim().to_string(),
+                    utilization_percent: parse_opt_f32(cols[1]),
+                    vram_used_mb: parse_opt_f32(cols[2]),
+                    vram_total_mb: parse_opt_f32(cols[3]),
+                    temp_celsius: parse_opt_f32(cols[4]),
+                    fan_percent: parse_opt_f32(cols[5]).map(|v| v.round().clamp(0.0, 100.0) as u8),
+                    power_watts: parse_opt_f32(cols[6]),
+                    backend: "nvidia-smi".into(),
+                });
+            }
+        }
+    }
+
+    // 2. Linux AMD/Intel sysfs DRM hwmon
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+            for entry in entries.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_string();
+                if !fname.starts_with("card") || fname.contains('-') {
+                    continue;
+                }
+                let dev = entry.path().join("device");
+                let busy = std::fs::read_to_string(dev.join("gpu_busy_percent"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f32>().ok());
+                let vram_used = std::fs::read_to_string(dev.join("mem_info_vram_used"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .map(|b| (b / 1_048_576.0).round() as f32);
+                let vram_total = std::fs::read_to_string(dev.join("mem_info_vram_total"))
+                    .ok()
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .map(|b| (b / 1_048_576.0).round() as f32);
+                let mut temp = None;
+                let mut fan = None;
+                if let Ok(hwmons) = std::fs::read_dir(dev.join("hwmon")) {
+                    if let Some(hm) = hwmons.flatten().next() {
+                        temp = std::fs::read_to_string(hm.path().join("temp1_input"))
+                            .ok()
+                            .and_then(|s| s.trim().parse::<f32>().ok())
+                            .map(|mc| (mc / 1000.0 * 10.0).round() / 10.0);
+                        fan = std::fs::read_to_string(hm.path().join("pwm1"))
+                            .ok()
+                            .and_then(|s| s.trim().parse::<f32>().ok())
+                            .map(|p| ((p / 255.0) * 100.0).round().clamp(0.0, 100.0) as u8);
+                    }
+                }
+                if busy.is_some() || temp.is_some() || vram_total.is_some() {
+                    return Some(GpuTelemetry {
+                        name: format!("Linux DRM GPU ({})", fname),
+                        utilization_percent: busy,
+                        vram_used_mb: vram_used,
+                        vram_total_mb: vram_total,
+                        temp_celsius: temp,
+                        fan_percent: fan,
+                        power_watts: None,
+                        backend: "linux-drm".into(),
+                    });
+                }
+            }
+        }
+    }
+
+    None
 }
 
 /// Lists deduplicated currently-running user application executable names for 1-click profile binding.

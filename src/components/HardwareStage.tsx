@@ -136,68 +136,212 @@ export function resolveDeviceImage(
 
 const NeutralSilhouette: React.FC<{ kind: string }> = ({ kind }) => {
   if (kind === "keyboard") {
+    const rows = [
+      [14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 24],
+      [20, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 18],
+      [24, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 30],
+      [28, 14, 14, 14, 14, 14, 14, 14, 14, 14, 38],
+      [19, 19, 19, 86, 19, 19, 19],
+    ];
     return (
-      <svg viewBox="0 0 240 96" className="w-56 h-auto text-[#9A9AA6]" fill="none">
-        <rect x="6" y="10" width="228" height="76" rx="10" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
-        {[22, 38, 54].map((y) => (
-          <g key={y}>
-            {Array.from({ length: 12 }).map((_, i) => (
-              <rect key={i} x={18 + i * 17} y={y} width="13" height="11" rx="2" fill="#1E1E24" stroke="#30303A" strokeWidth="1" />
-            ))}
-          </g>
-        ))}
-        <rect x="64" y="69" width="112" height="10" rx="2" fill="#1E1E24" stroke="#E61919" strokeOpacity="0.65" strokeWidth="1" />
+      <svg viewBox="0 0 280 124" className="w-60 h-auto drop-shadow-[0_18px_22px_rgba(0,0,0,0.75)]" fill="none">
+        <defs>
+          <linearGradient id="kbFrame" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#2A2B32" />
+            <stop offset="18%" stopColor="#1B1C22" />
+            <stop offset="100%" stopColor="#101014" />
+          </linearGradient>
+          <linearGradient id="kbPlate" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#09090B" />
+            <stop offset="100%" stopColor="#131318" />
+          </linearGradient>
+          <linearGradient id="kbCap" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#2E3038" />
+            <stop offset="100%" stopColor="#1B1C22" />
+          </linearGradient>
+        </defs>
+        {/* Anodized aluminum chassis with top chamfer */}
+        <rect x="6" y="10" width="268" height="104" rx="11" fill="url(#kbFrame)" stroke="#383A44" strokeWidth="1.2" />
+        <rect x="13" y="17" width="254" height="90" rx="6" fill="url(#kbPlate)" stroke="#1E1F26" strokeWidth="1" />
+        {rows.map((widths, rIdx) => {
+          let x = 19;
+          const y = 22 + rIdx * 16.5;
+          return (
+            <g key={rIdx}>
+              {widths.map((w, cIdx) => {
+                const cx = x;
+                x += w + 3.2;
+                const isEsc = rIdx === 0 && cIdx === 0;
+                return (
+                  <g key={cIdx}>
+                    <rect
+                      x={cx}
+                      y={y}
+                      width={w}
+                      height={13.5}
+                      rx="2.6"
+                      fill={isEsc ? "#2A1214" : "url(#kbCap)"}
+                      stroke={isEsc ? "#E61919" : "#383A45"}
+                      strokeWidth="0.75"
+                    />
+                    <rect
+                      x={cx + 2}
+                      y={y + 1.5}
+                      width={Math.max(2, w - 4)}
+                      height={4}
+                      rx="1"
+                      fill="#FFFFFF"
+                      fillOpacity={isEsc ? "0.14" : "0.06"}
+                    />
+                  </g>
+                );
+              })}
+            </g>
+          );
+        })}
       </svg>
     );
   }
   if (kind === "camera") {
     return (
-      <svg viewBox="0 0 180 120" className="w-44 h-auto" fill="none">
-        <rect x="20" y="22" width="140" height="58" rx="14" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
-        <circle cx="90" cy="51" r="20" fill="#0B0B0C" stroke="#3A3A44" strokeWidth="2" />
-        <circle cx="90" cy="51" r="10" fill="#191920" stroke="#E61919" strokeOpacity="0.8" strokeWidth="1.5" />
-        <circle cx="90" cy="51" r="3" fill="#F2F2F5" />
-        <path d="M62 80 L54 104 H126 L118 80" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
+      <svg viewBox="0 0 220 156" className="w-48 h-auto drop-shadow-[0_18px_24px_rgba(0,0,0,0.8)]" fill="none">
+        <defs>
+          <linearGradient id="camBody" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#2C2D35" />
+            <stop offset="35%" stopColor="#1A1B21" />
+            <stop offset="100%" stopColor="#0E0E12" />
+          </linearGradient>
+          <radialGradient id="camLens" cx="42%" cy="38%" r="60%">
+            <stop offset="0%" stopColor="#2E3648" />
+            <stop offset="45%" stopColor="#0D111A" />
+            <stop offset="85%" stopColor="#07080C" />
+            <stop offset="100%" stopColor="#1B1E28" />
+          </radialGradient>
+          <linearGradient id="camStand" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#24252C" />
+            <stop offset="100%" stopColor="#111115" />
+          </linearGradient>
+        </defs>
+        {/* Articulated monitor clip base */}
+        <path d="M84 96 L74 134 H146 L136 96 Z" fill="url(#camStand)" stroke="#2F303A" strokeWidth="1.2" />
+        <rect x="64" y="132" width="92" height="9" rx="4.5" fill="#181920" stroke="#343540" strokeWidth="1" />
+        {/* Machined horizontal camera housing */}
+        <rect x="22" y="24" width="176" height="74" rx="18" fill="url(#camBody)" stroke="#3D3F4A" strokeWidth="1.3" />
+        <rect x="28" y="30" width="164" height="62" rx="13" fill="#0B0C10" stroke="#24252E" strokeWidth="1" />
+        {/* Dual acoustic mic grilles */}
+        {[46, 52, 58, 162, 168, 174].map((gx) => (
+          <g key={gx}>
+            <circle cx={gx} cy="55" r="1.2" fill="#3C3E4A" />
+            <circle cx={gx} cy="61" r="1.2" fill="#3C3E4A" />
+            <circle cx={gx} cy="67" r="1.2" fill="#3C3E4A" />
+          </g>
+        ))}
+        {/* Multi-coated recessed glass optical barrel */}
+        <circle cx="110" cy="61" r="26" fill="#14151B" stroke="#3F414E" strokeWidth="1.6" />
+        <circle cx="110" cy="61" r="20" fill="url(#camLens)" stroke="#262936" strokeWidth="1.2" />
+        <circle cx="110" cy="61" r="11" fill="#07080C" stroke="#2D3548" strokeWidth="1" />
+        <ellipse cx="104" cy="54" rx="4.5" ry="2.6" transform="rotate(-28 104 54)" fill="#FFFFFF" fillOpacity="0.22" />
+        <circle cx="115" cy="66" r="1.6" fill="#60A5FA" fillOpacity="0.5" />
+        {/* Subtle privacy status LED */}
+        <circle cx="144" cy="43" r="2.2" fill="#E61919" fillOpacity="0.85" />
       </svg>
     );
   }
   if (kind === "headset") {
     return (
-      <svg viewBox="0 0 160 160" className="w-40 h-auto" fill="none">
-        <path d="M32 88 C32 42 52 24 80 24 C108 24 128 42 128 88" stroke="#2E2E36" strokeWidth="7" strokeLinecap="round" />
-        <rect x="20" y="76" width="24" height="52" rx="10" fill="#141418" stroke="#3A3A44" strokeWidth="2" />
-        <rect x="116" y="76" width="24" height="52" rx="10" fill="#141418" stroke="#3A3A44" strokeWidth="2" />
-        <path d="M32 122 C36 140 54 144 74 142" stroke="#E61919" strokeWidth="2.5" strokeLinecap="round" />
+      <svg viewBox="0 0 180 176" className="w-44 h-auto drop-shadow-[0_18px_24px_rgba(0,0,0,0.8)]" fill="none">
+        <defs>
+          <linearGradient id="hsBand" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#353640" />
+            <stop offset="100%" stopColor="#16171C" />
+          </linearGradient>
+          <linearGradient id="hsCup" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#2B2C34" />
+            <stop offset="100%" stopColor="#111216" />
+          </linearGradient>
+        </defs>
+        <path d="M36 92 C36 42 58 20 90 20 C122 20 144 42 144 92" stroke="url(#hsBand)" strokeWidth="11" strokeLinecap="round" />
+        <path d="M44 90 C44 48 63 30 90 30 C117 30 136 48 136 90" stroke="#0C0C0F" strokeWidth="4" strokeLinecap="round" />
+        {/* Left & Right acoustic earcups */}
+        <rect x="20" y="80" width="28" height="58" rx="12" fill="url(#hsCup)" stroke="#3D3F4A" strokeWidth="1.3" />
+        <rect x="44" y="86" width="8" height="46" rx="4" fill="#14151B" stroke="#2B2C34" strokeWidth="1" />
+        <rect x="132" y="80" width="28" height="58" rx="12" fill="url(#hsCup)" stroke="#3D3F4A" strokeWidth="1.3" />
+        <rect x="128" y="86" width="8" height="46" rx="4" fill="#14151B" stroke="#2B2C34" strokeWidth="1" />
+        {/* Articulated mic boom */}
+        <path d="M34 134 C38 152 60 156 84 153" stroke="#2E3038" strokeWidth="3.5" strokeLinecap="round" />
+        <rect x="81" y="149" width="12" height="7" rx="3.5" fill="#1C1D24" stroke="#E61919" strokeWidth="1" />
       </svg>
     );
   }
   if (kind === "microphone") {
     return (
-      <svg viewBox="0 0 120 160" className="w-28 h-auto" fill="none">
-        <rect x="38" y="18" width="44" height="72" rx="22" fill="#141418" stroke="#3A3A44" strokeWidth="2" />
-        <line x1="46" y1="42" x2="74" y2="42" stroke="#2E2E36" strokeWidth="2" />
-        <line x1="46" y1="54" x2="74" y2="54" stroke="#2E2E36" strokeWidth="2" />
-        <path d="M26 70 C26 98 42 110 60 110 C78 110 94 98 94 70" stroke="#2E2E36" strokeWidth="3" />
-        <line x1="60" y1="110" x2="60" y2="136" stroke="#2E2E36" strokeWidth="3" />
-        <rect x="36" y="136" width="48" height="8" rx="4" fill="#1E1E24" stroke="#E61919" strokeOpacity="0.7" />
+      <svg viewBox="0 0 140 176" className="w-32 h-auto drop-shadow-[0_18px_22px_rgba(0,0,0,0.8)]" fill="none">
+        <defs>
+          <linearGradient id="micBody" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="#181920" />
+            <stop offset="45%" stopColor="#32343E" />
+            <stop offset="100%" stopColor="#121318" />
+          </linearGradient>
+        </defs>
+        <rect x="44" y="16" width="52" height="84" rx="26" fill="url(#micBody)" stroke="#424452" strokeWidth="1.3" />
+        {[34, 44, 54, 64].map((y) => (
+          <line key={y} x1="52" y1={y} x2="88" y2={y} stroke="#0E0F14" strokeWidth="2.2" strokeLinecap="round" />
+        ))}
+        <circle cx="70" cy="82" r="3" fill="#E61919" fillOpacity="0.85" />
+        <path d="M32 76 C32 108 48 122 70 122 C92 122 108 108 108 76" stroke="#32343E" strokeWidth="4" strokeLinecap="round" />
+        <line x1="70" y1="122" x2="70" y2="148" stroke="#32343E" strokeWidth="4.5" />
+        <ellipse cx="70" cy="152" rx="34" ry="8" fill="#1C1D24" stroke="#3C3E4A" strokeWidth="1.2" />
       </svg>
     );
   }
   if (kind === "gamepad") {
     return (
-      <svg viewBox="0 0 200 130" className="w-48 h-auto" fill="none">
-        <path d="M44 36 H156 C174 36 184 52 186 78 C188 104 172 114 156 106 L136 90 H64 L44 106 C28 114 12 104 14 78 C16 52 26 36 44 36 Z" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
-        <circle cx="62" cy="64" r="12" fill="#0B0B0C" stroke="#3A3A44" strokeWidth="2" />
-        <circle cx="138" cy="64" r="12" fill="#0B0B0C" stroke="#E61919" strokeOpacity="0.8" strokeWidth="2" />
+      <svg viewBox="0 0 220 148" className="w-52 h-auto drop-shadow-[0_18px_24px_rgba(0,0,0,0.8)]" fill="none">
+        <defs>
+          <linearGradient id="padShell" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#2C2D36" />
+            <stop offset="40%" stopColor="#1B1C22" />
+            <stop offset="100%" stopColor="#101116" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M52 34 H168 C186 34 198 52 202 86 C205 116 186 128 168 118 L146 98 H74 L52 118 C34 128 15 116 18 86 C22 52 34 34 52 34 Z"
+          fill="url(#padShell)"
+          stroke="#3E404C"
+          strokeWidth="1.4"
+        />
+        <circle cx="68" cy="68" r="14" fill="#0D0E12" stroke="#3A3C48" strokeWidth="1.4" />
+        <circle cx="68" cy="68" r="8" fill="#1B1C24" />
+        <circle cx="134" cy="84" r="13" fill="#0D0E12" stroke="#3A3C48" strokeWidth="1.4" />
+        <circle cx="134" cy="84" r="7.5" fill="#1B1C24" />
+        <circle cx="164" cy="56" r="4" fill="#2B2D36" stroke="#525464" strokeWidth="1" />
+        <circle cx="174" cy="66" r="4" fill="#2B2D36" stroke="#E61919" strokeWidth="1" />
+        <circle cx="164" cy="76" r="4" fill="#2B2D36" stroke="#525464" strokeWidth="1" />
+        <circle cx="154" cy="66" r="4" fill="#2B2D36" stroke="#525464" strokeWidth="1" />
       </svg>
     );
   }
-  // Neutral mouse silhouette
+  // Sculpted matte magnesium mouse render
   return (
-    <svg viewBox="0 0 120 180" className="w-28 h-auto" fill="none">
-      <rect x="22" y="14" width="76" height="152" rx="38" fill="#141418" stroke="#2E2E36" strokeWidth="2" />
-      <line x1="60" y1="14" x2="60" y2="74" stroke="#2E2E36" strokeWidth="2" />
-      <rect x="54" y="34" width="12" height="26" rx="6" fill="#0B0B0C" stroke="#E61919" strokeWidth="1.5" />
+    <svg viewBox="0 0 140 196" className="w-32 h-auto drop-shadow-[0_18px_24px_rgba(0,0,0,0.85)]" fill="none">
+      <defs>
+        <linearGradient id="msShell" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#32343E" />
+          <stop offset="45%" stopColor="#1B1C22" />
+          <stop offset="100%" stopColor="#0E0E12" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M70 12 C98 12 114 34 114 68 L112 132 C111 164 94 184 70 184 C46 184 29 164 28 132 L26 68 C26 34 42 12 70 12 Z"
+        fill="url(#msShell)"
+        stroke="#424452"
+        strokeWidth="1.4"
+      />
+      <line x1="70" y1="13" x2="70" y2="78" stroke="#0C0C10" strokeWidth="2" />
+      <path d="M30 78 Q70 84 110 78" stroke="#0C0C10" strokeWidth="1.6" />
+      <rect x="63" y="34" width="14" height="30" rx="7" fill="#0B0B0E" stroke="#3E404C" strokeWidth="1.2" />
+      <rect x="67" y="40" width="6" height="18" rx="3" fill="#262832" />
+      <circle cx="70" cy="72" r="2.2" fill="#E61919" fillOpacity="0.9" />
     </svg>
   );
 };

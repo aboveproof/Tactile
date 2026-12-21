@@ -174,6 +174,17 @@ export interface ProcessMetric {
   memory_mb: number;
 }
 
+export interface GpuTelemetry {
+  name: string;
+  utilization_percent: number | null;
+  vram_used_mb: number | null;
+  vram_total_mb: number | null;
+  temp_celsius: number | null;
+  fan_percent: number | null;
+  power_watts: number | null;
+  backend: string;
+}
+
 export interface SystemTelemetry {
   cpu_brand: string;
   cpu_usage: number;
@@ -185,6 +196,15 @@ export interface SystemTelemetry {
   os_label: string;
   sensors: TempSensor[];
   top_processes: ProcessMetric[];
+  gpu: GpuTelemetry | null;
+}
+
+export interface GlobalHotkeyBinding {
+  id: number;
+  shortcut: string;
+  action: string;
+  description: string;
+  active: boolean;
 }
 
 export interface OsMouseSettings {
@@ -200,10 +220,19 @@ export interface AudioEndpoint {
   is_default: boolean;
 }
 
+export interface AppAudioSession {
+  id: string;
+  pid: number;
+  name: string;
+  volume_percent: number;
+  muted: boolean;
+}
+
 export interface AudioMixerState {
   volume_percent: number | null;
   muted: boolean;
   endpoints: AudioEndpoint[];
+  app_sessions: AppAudioSession[];
   backend: string;
 }
 

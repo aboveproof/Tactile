@@ -2,6 +2,7 @@ mod audio_mixer;
 mod corsair_headset;
 mod gist_sync;
 mod hid_backend;
+mod hotkeys;
 mod linux_backends;
 mod macro_engine;
 mod monitor;
@@ -9,14 +10,17 @@ mod openrgb;
 mod os_mouse;
 mod profiles;
 mod razer_hid;
+mod screen_sync;
 mod steelseries_hid;
 mod updater;
 mod window_watcher;
 
 use audio_mixer::{
-    get_audio_mixer, set_default_audio_endpoint, set_system_volume, toggle_system_mute,
-    AudioMixerState,
+    get_audio_mixer, set_app_audio_mute, set_app_audio_volume, set_default_audio_endpoint,
+    set_system_volume, toggle_system_mute, AudioMixerState,
 };
+use hotkeys::{list_global_hotkeys, spawn_global_hotkey_listener, GlobalHotkeyBinding};
+use screen_sync::sample_screen_ambient_hex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use corsair_headset::{
     apply_corsair_void_led, apply_corsair_void_sidetone, apply_corsair_void_voice_prompts,
@@ -167,6 +171,32 @@ fn save_device_override(
     store.sanitize();
     save_store(&store)?;
     Ok("Device customization saved".into())
+}
+
+#[tauri::command]
+fn list_global_hotkeys_cmd() -> Vec<GlobalHotkeyBinding> {
+    list_global_hotkeys()
+}
+
+#[tauri::command]
+async fn sample_screen_ambient_cmd() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(sample_screen_ambient_hex)
+        .await
+        .map_err(|e| format!("Screen sync failed: {}", e))?
+}
+
+#[tauri::command]
+async fn set_app_audio_volume_cmd(session_id: String, percent: u8) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || set_app_audio_volume(&session_id, percent))
+        .await
+        .map_err(|e| format!("App volume failed: {}", e))?
+}
+
+#[tauri::command]
+async fn set_app_audio_mute_cmd(session_id: String, muted: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || set_app_audio_mute(&session_id, muted))
+        .await
+        .map_err(|e| format!("App mute failed: {}", e))?
 }
 
 #[tauri::command]
@@ -1644,6 +1674,59 @@ pub fn run() {
                 }
             });
 
+            // System-wide global hotkeys (works inside fullscreen games on Windows)
+            let hk_handle = app.handle().clone();
+            spawn_global_hotkey_listener(move |hk_id| {
+                match hk_id {
+                    1 => {
+                        let msg = toggle_system_mute().unwrap_or_else(|e| e);
+                        if let Some(win) = hk_handle.get_webview_window("main") {
+                            let _ = win.emit("global-hotkey-triggered", msg);
+                        }
+                    }
+                    2 => {
+                        let shared = hk_handle.state::<SharedState>();
+                        let next_name = {
+                            let mut store = shared.lock_store();
+                            if store.profiles.is_empty() {
+                                None
+                            } else {
+                                let cur_idx = store
+                                    .profiles
+                                    .iter()
+                                    .position(|p| p.id == store.active_profile_id)
+                                    .unwrap_or(0);
+                                let next = store.profiles[(cur_idx + 1) % store.profiles.len()].clone();
+                                store.active_profile_id = next.id.clone();
+                                let _ = save_store(&store);
+                                Some(next)
+                            }
+                        };
+                        if let Some(prof) = next_name {
+                            if let Some(win) = hk_handle.get_webview_window("main") {
+                                let _ = win.emit("profile-auto-switched", &prof.id);
+                            }
+                        }
+                    }
+                    3 => {
+                        let shared = hk_handle.state::<SharedState>();
+                        let (configs, overrides) = {
+                            let store = shared.lock_store();
+                            (store.device_configs.clone(), store.device_overrides.clone())
+                        };
+                        for dev in enumerate_hid_devices(&configs, &overrides) {
+                            if let Some(pid) = parse_pid(&dev.id) {
+                                let _ = apply_hidpp_dpi(pid, 800);
+                            }
+                        }
+                        if let Some(win) = hk_handle.get_webview_window("main") {
+                            let _ = win.emit("global-hotkey-triggered", "Locked 800 DPI (Global Hotkey)");
+                        }
+                    }
+                    _ => {}
+                }
+            });
+
             // Lightweight USB hotplug watcher (notifies main & tray when gear is plugged/unplugged)
             let hotplug_handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -1694,6 +1777,10 @@ pub fn run() {
             set_os_mouse_settings_cmd,
             list_running_apps_cmd,
             reset_device_config,
+            list_global_hotkeys_cmd,
+            sample_screen_ambient_cmd,
+            set_app_audio_volume_cmd,
+            set_app_audio_mute_cmd,
             play_macro,
             get_audio_mixer_cmd,
             set_system_volume_cmd,

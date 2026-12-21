@@ -59,6 +59,14 @@ export const MonitorView: React.FC<MonitorViewProps> = ({ devices }) => {
   const [error, setError] = useState<string | null>(null);
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [ramHistory, setRamHistory] = useState<number[]>([]);
+  const [gpuHistory, setGpuHistory] = useState<number[]>([]);
+  const [fanCurve, setFanCurve] = useState<{ temp: number; fan: number }[]>([
+    { temp: 35, fan: 30 },
+    { temp: 50, fan: 45 },
+    { temp: 65, fan: 65 },
+    { temp: 75, fan: 85 },
+    { temp: 85, fan: 100 },
+  ]);
   const [intervalMs, setIntervalMs] = useState<number>(2000);
   const [paused, setPaused] = useState<boolean>(false);
 
@@ -73,6 +81,9 @@ export const MonitorView: React.FC<MonitorViewProps> = ({ devices }) => {
           setError(null);
           setCpuHistory((prev) => [...prev.slice(-39), t.cpu_usage]);
           setRamHistory((prev) => [...prev.slice(-39), t.ram_percent]);
+          if (t.gpu?.utilization_percent !== null && t.gpu?.utilization_percent !== undefined) {
+            setGpuHistory((prev) => [...prev.slice(-39), t.gpu!.utilization_percent!]);
+          }
         })
         .catch((e) => alive && setError(String(e)));
     };
@@ -247,6 +258,179 @@ export const MonitorView: React.FC<MonitorViewProps> = ({ devices }) => {
               )}
             </section>
           </div>
+
+          {/* Live GPU Telemetry & Interactive Fan Curve */}
+          {data.gpu && (
+            <section className="lg:col-span-12 bg-[#111113] border border-[#222226] rounded-xl p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+              <div className="lg:col-span-6 space-y-4">
+                <div className="flex items-start justify-between gap-4">
+                  <div>
+                    <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                      Graphics Processor ({data.gpu.backend})
+                    </p>
+                    <h2 className="text-sm font-semibold text-[#F2F2F5] mt-0.5">{data.gpu.name}</h2>
+                  </div>
+                  <span className="font-mono text-2xl font-semibold text-[#F2F2F5] tabular">
+                    {data.gpu.utilization_percent !== null
+                      ? `${data.gpu.utilization_percent.toFixed(0)}%`
+                      : "LIVE"}
+                  </span>
+                </div>
+
+                <Sparkline values={gpuHistory} color="#10B981" />
+
+                <div className="grid grid-cols-3 gap-3">
+                  <div className="p-3 rounded-lg bg-[#0B0B0C] border border-[#1E1E24]">
+                    <p className="font-mono text-[10px] text-[#8C8C96] uppercase">Core Temp</p>
+                    <p
+                      className={`font-mono text-base font-semibold mt-1 tabular ${
+                        (data.gpu.temp_celsius ?? 0) >= 80 ? "text-[#E61919]" : "text-[#F2F2F5]"
+                      }`}
+                    >
+                      {data.gpu.temp_celsius !== null ? `${data.gpu.temp_celsius.toFixed(0)}°C` : "—"}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-[#0B0B0C] border border-[#1E1E24]">
+                    <p className="font-mono text-[10px] text-[#8C8C96] uppercase">Fan Speed</p>
+                    <p className="font-mono text-base font-semibold text-[#F2F2F5] mt-1 tabular">
+                      {data.gpu.fan_percent !== null ? `${data.gpu.fan_percent}%` : "AUTO"}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-lg bg-[#0B0B0C] border border-[#1E1E24]">
+                    <p className="font-mono text-[10px] text-[#8C8C96] uppercase">Power</p>
+                    <p className="font-mono text-base font-semibold text-[#F2F2F5] mt-1 tabular">
+                      {data.gpu.power_watts !== null ? `${data.gpu.power_watts.toFixed(0)} W` : "—"}
+                    </p>
+                  </div>
+                </div>
+
+                {data.gpu.vram_used_mb !== null && data.gpu.vram_total_mb !== null && data.gpu.vram_total_mb > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between font-mono text-[11px] text-[#9A9AA6] tabular">
+                      <span>VRAM</span>
+                      <span>
+                        {(data.gpu.vram_used_mb / 1024).toFixed(2)} GB /{" "}
+                        {(data.gpu.vram_total_mb / 1024).toFixed(1)} GB
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-[#0B0B0C] overflow-hidden border border-[#1E1E24]">
+                      <div
+                        className="h-full bg-[#10B981] transition-all duration-300"
+                        style={{
+                          width: `${Math.min(100, (data.gpu.vram_used_mb / data.gpu.vram_total_mb) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="lg:col-span-6 lg:border-l lg:border-[#222226] lg:pl-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                      Thermal Fan Curve
+                    </p>
+                    <p className="text-xs text-[#9A9AA6] mt-0.5">
+                      Target duty cycle by GPU temperature
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setFanCurve([
+                        { temp: 35, fan: 30 },
+                        { temp: 50, fan: 45 },
+                        { temp: 65, fan: 65 },
+                        { temp: 75, fan: 85 },
+                        { temp: 85, fan: 100 },
+                      ])
+                    }
+                    className="h-7 px-2.5 rounded-md border border-[#26262C] bg-[#0B0B0C] font-mono text-[10px] text-[#9A9AA6] hover:text-[#F2F2F5]"
+                  >
+                    Default Curve
+                  </button>
+                </div>
+
+                <svg
+                  viewBox="0 0 300 96"
+                  className="w-full h-24 rounded-lg bg-[#0B0B0C] border border-[#1E1E24] block"
+                >
+                  {[24, 48, 72].map((y) => (
+                    <line key={y} x1="0" y1={y} x2="300" y2={y} stroke="#1B1B22" strokeWidth="1" />
+                  ))}
+                  {data.gpu.temp_celsius !== null && (
+                    <line
+                      x1={Math.max(0, Math.min(300, ((data.gpu.temp_celsius - 20) / 80) * 300))}
+                      y1="0"
+                      x2={Math.max(0, Math.min(300, ((data.gpu.temp_celsius - 20) / 80) * 300))}
+                      y2="96"
+                      stroke="#E61919"
+                      strokeWidth="1.2"
+                      strokeDasharray="3 3"
+                    />
+                  )}
+                  <polyline
+                    fill="none"
+                    stroke="#F2F2F5"
+                    strokeWidth="2"
+                    points={fanCurve
+                      .map((pt) => {
+                        const x = ((pt.temp - 20) / 80) * 300;
+                        const y = 90 - (pt.fan / 100) * 82;
+                        return `${x.toFixed(1)},${y.toFixed(1)}`;
+                      })
+                      .join(" ")}
+                  />
+                  {fanCurve.map((pt, i) => {
+                    const x = ((pt.temp - 20) / 80) * 300;
+                    const y = 90 - (pt.fan / 100) * 82;
+                    return (
+                      <circle
+                        key={i}
+                        cx={x}
+                        cy={y}
+                        r="4"
+                        fill="#E61919"
+                        stroke="#0B0B0C"
+                        strokeWidth="1.5"
+                      />
+                    );
+                  })}
+                </svg>
+
+                <div className="grid grid-cols-5 gap-2">
+                  {fanCurve.map((pt, idx) => (
+                    <div
+                      key={pt.temp}
+                      className="p-2 rounded-lg bg-[#0B0B0C] border border-[#1E1E24] space-y-1.5 text-center"
+                    >
+                      <span className="font-mono text-[10px] text-[#8C8C96] block tabular">
+                        {pt.temp}°C
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={pt.fan}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          setFanCurve((prev) =>
+                            prev.map((item, i) => (i === idx ? { ...item, fan: v } : item))
+                          );
+                        }}
+                        className="hw-slider"
+                      />
+                      <span className="font-mono text-[10px] text-[#F2F2F5] font-semibold block tabular">
+                        {pt.fan}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
 
           {/* Live Top Processes */}
           <section className="lg:col-span-7 bg-[#111113] border border-[#222226] rounded-xl overflow-hidden">

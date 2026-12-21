@@ -8,6 +8,7 @@ import type {
   CorsairHeadsetTelemetry,
   DeviceConfig,
   DeviceSummary,
+  GlobalHotkeyBinding,
   HeadsetActionResult,
   HeadsetConfig,
   MacroRecord,
@@ -95,6 +96,22 @@ export async function toggleSystemMute(): Promise<string> {
 
 export async function setDefaultAudioEndpoint(endpointId: string): Promise<string> {
   return callBackend<string>("set_default_audio_endpoint_cmd", { endpointId });
+}
+
+export async function setAppAudioVolume(sessionId: string, percent: number): Promise<string> {
+  return callBackend<string>("set_app_audio_volume_cmd", { sessionId, percent });
+}
+
+export async function setAppAudioMute(sessionId: string, muted: boolean): Promise<string> {
+  return callBackend<string>("set_app_audio_mute_cmd", { sessionId, muted });
+}
+
+export async function sampleScreenAmbient(): Promise<string> {
+  return callBackend<string>("sample_screen_ambient_cmd");
+}
+
+export async function listGlobalHotkeys(): Promise<GlobalHotkeyBinding[]> {
+  return callBackend<GlobalHotkeyBinding[]>("list_global_hotkeys_cmd");
 }
 
 export async function encodeShareCode(kind: "profile" | "macro", id: string): Promise<string> {
