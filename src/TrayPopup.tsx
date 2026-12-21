@@ -24,7 +24,7 @@ import type { DeviceSummary } from "./types";
 export const TrayPopup: React.FC = () => {
   const [devices, setDevices] = useState<DeviceSummary[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [appVersion, setAppVersion] = useState<string>("0.3.1");
+  const [appVersion, setAppVersion] = useState<string>("");
 
   const load = async () => {
     const devs = await listDevices();
@@ -88,7 +88,7 @@ export const TrayPopup: React.FC = () => {
           </div>
           <p className="font-mono text-[11px] text-[#9A9AA6] mt-0.5 tabular">
             {primary
-              ? `${primary.connected ? "USB" : "Demo"} · ${primary.active_dpi} DPI · ${primary.polling_rate} Hz`
+              ? `${primary.connected ? "USB" : "Offline"} · ${primary.active_dpi} DPI · ${primary.polling_rate} Hz`
               : "No device"}
           </p>
           </div>
@@ -172,7 +172,7 @@ export const TrayPopup: React.FC = () => {
           className="w-full h-10 px-4 flex items-center justify-between text-left hover:bg-[#1A0D0E] hover:text-[#F2F2F5] text-[#B4B4BE] transition-colors"
         >
           <span className="text-[13px] font-medium">Quit Tactile</span>
-          <span className="font-mono text-[11px] text-[#8C8C96]">v{appVersion}</span>
+          <span className="font-mono text-[11px] text-[#8C8C96]">{appVersion ? `v${appVersion}` : ""}</span>
         </button>
       </div>
     </div>

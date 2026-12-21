@@ -1,4 +1,4 @@
-use crate::hid_backend::{default_device_config, DeviceConfig};
+use crate::hid_backend::DeviceConfig;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
@@ -170,19 +170,7 @@ pub struct AppStore {
 
 impl Default for AppStore {
     fn default() -> Self {
-        let mut device_configs = HashMap::new();
-        let mut g502 = default_device_config("logitech-c08b", "G502 HERO");
-        g502.dpi_stages = vec![800];
-        g502.active_stage = 0;
-        for b in &mut g502.buttons {
-            if matches!(b.action.as_str(), "dpi_up" | "dpi_down" | "dpi_shift") {
-                b.action = "disabled".into();
-            }
-        }
-        device_configs.insert("logitech-c08b".into(), g502.clone());
-        let mut demo = g502;
-        demo.device_id = "demo-g502-hero".into();
-        device_configs.insert("demo-g502-hero".into(), demo);
+        let device_configs = HashMap::new();
 
         Self {
             active_profile_id: "desktop-default".into(),

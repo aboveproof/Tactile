@@ -103,7 +103,6 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
 
 const POLLING_RATES = [125, 250, 500, 1000];
 const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
-const APP_VERSION = "0.3.1";
 
 export default function App() {
   const [nav, setNav] = useState<NavTab>("devices");
@@ -122,8 +121,8 @@ export default function App() {
   const [backends, setBackends] = useState<SystemBackends | null>(null);
   const [audioMixer, setAudioMixer] = useState<AudioMixerState | null>(null);
   const [profileShareInput, setProfileShareInput] = useState<string>("");
-  const [configDirPath, setConfigDirPath] = useState<string>("%APPDATA%\\tactile");
-  const [liveVersion, setLiveVersion] = useState<string>(APP_VERSION);
+  const [configDirPath, setConfigDirPath] = useState<string>("");
+  const [liveVersion, setLiveVersion] = useState<string>("");
   const [traySettings, setTrayState] = useState<TraySettings>({
     close_to_tray: true,
     start_minimized: false,
@@ -170,7 +169,7 @@ export default function App() {
       listOsCameras().catch(() => [] as string[]),
       getAudioMixer().catch(() => null),
       getConfigDirPath().catch(() => "%APPDATA%\\tactile"),
-      getAppVersion().catch(() => APP_VERSION),
+      getAppVersion().catch(() => ""),
     ]);
     const mergedDevices: DeviceSummary[] = [...devs];
 
@@ -354,7 +353,7 @@ export default function App() {
       .join("\n");
     const block = [
       "### Tactile Diagnostics",
-      `- Version: v${updateInfo?.current_version ?? "0.1.0"}`,
+      `- Version: v${updateInfo?.current_version || liveVersion || "unknown"}`,
       `- OS: ${backends?.os ?? "unknown"}`,
       `- libratbag: ${backends?.ratbag.available ? "online" : "unavailable"}`,
       `- PipeWire: ${backends?.audio.pipewire_available ? "online" : "unavailable"}`,
@@ -719,7 +718,7 @@ export default function App() {
       id: "act-updates",
       group: "Action",
       label: "Check for Updates",
-      hint: `v${updateInfo?.current_version ?? APP_VERSION}`,
+      hint: liveVersion ? `v${updateInfo?.current_version ?? liveVersion}` : "Checking...",
       run: () => void handleCheckUpdates(false),
     },
     ...(
@@ -939,6 +938,25 @@ export default function App() {
               </div>
             )}
 
+            {filteredDevices.length === 0 ? (
+              <div className="flex-1 flex flex-col items-center justify-center text-center py-16">
+                <div className="bg-[#111113] border border-[#222226] rounded-xl p-8 max-w-md space-y-3">
+                  <p className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                    No Connected Peripherals
+                  </p>
+                  <p className="text-xs text-[#9A9AA6] leading-relaxed">
+                    Plug in a USB mouse, keyboard, headset, webcam, or controller and refresh to detect live hardware.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void refreshAll()}
+                    className="mt-2 h-8 px-4 rounded-lg bg-[#F2F2F5] text-[#0B0B0C] font-mono text-[11px] font-semibold hover:bg-white transition-colors"
+                  >
+                    Scan USB Bus
+                  </button>
+                </div>
+              </div>
+            ) : (
             <div
               className={
                 filteredDevices.length === 1
@@ -979,7 +997,7 @@ export default function App() {
                         <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#8C8C96] mt-1 tabular">
                           {dev.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
                           {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} ·{" "}
-                          {dev.connected ? "USB Live" : "Demo"}
+                          {dev.connected ? "USB Live" : "Offline"}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
@@ -1083,6 +1101,7 @@ export default function App() {
                 ))}
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -1998,7 +2017,7 @@ export default function App() {
               <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-[#F2F2F5]">
-                    Tactile v{updateInfo?.current_version ?? APP_VERSION}
+                    Tactile v{updateInfo?.current_version || liveVersion}
                     {updateInfo?.update_available && (
                       <span className="ml-2 font-mono text-xs text-[#E61919]">
                         → v{updateInfo.latest_version} available

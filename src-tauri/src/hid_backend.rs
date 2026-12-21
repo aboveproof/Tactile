@@ -439,36 +439,6 @@ pub fn enumerate_hid_devices(
         }
     }
 
-    // If no physical Logitech device is attached, provide a clear Demo G502 HERO so users can explore the UI
-    if found.is_empty() {
-        let demo_id = "demo-g502-hero".to_string();
-        let cfg = configs.get(&demo_id);
-        let active_dpi = cfg
-            .and_then(|c| c.dpi_stages.get(c.active_stage).copied())
-            .unwrap_or(800);
-        found.push(DeviceSummary {
-            id: demo_id,
-            name: "G502 HERO".into(),
-            vendor: "Logitech".into(),
-            product_id: 0xC08B,
-            vendor_id: LOGITECH_VID,
-            kind: "mouse".into(),
-            backend: "demo".into(),
-            connected: false,
-            wireless: false,
-            recognized: true,
-            custom_image: None,
-            battery_percent: None,
-            onboard_mode: cfg.map(|c| c.onboard_mode).unwrap_or(true),
-            active_dpi,
-            polling_rate: cfg.map(|c| c.polling_rate).unwrap_or(1000),
-            rgb_enabled: cfg.map(|c| c.rgb_enabled).unwrap_or(true),
-            rgb_color: cfg
-                .map(|c| c.rgb_color.clone())
-                .unwrap_or_else(|| "#00b8fc".into()),
-        });
-    }
-
     found
 }
 

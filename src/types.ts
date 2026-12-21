@@ -5,7 +5,7 @@ export interface DeviceSummary {
   product_id: number;
   vendor_id: number;
   kind: "mouse" | "keyboard" | "headset" | string;
-  backend: "hid++" | "ratbagd" | "demo" | string;
+  backend: "hid++" | "corsair-hid" | "openrazer-hid" | "rivalcfg-hid" | "ratbagd" | "usb-hid" | "uvc" | "gamepad-api" | string;
   connected: boolean;
   wireless: boolean;
   recognized: boolean;
