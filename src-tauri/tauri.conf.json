@@ -42,7 +42,7 @@
         "headerImage": "installer/nsis-header.bmp",
         "sidebarImage": "installer/nsis-sidebar.bmp",
         "installMode": "currentUser",
-        "compression": "lzma",
+        "compression": "zlib",
         "displayLanguageSelector": false
       },
       "wix": {

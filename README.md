@@ -10,7 +10,7 @@
 </p>
 
 <p>
-  <a href="https://github.com/aboveproof/Tactile/actions"><img src="https://img.shields.io/github/actions/workflow/status/aboveproof/Tactile/ci.yml?style=flat-square&color=161619&labelColor=0b0b0c&label=build" alt="Build status" /></a>
+  <a href="https://github.com/aboveproof/Tactile/actions"><img src="https://img.shields.io/github/actions/workflow/status/aboveproof/Tactile/release.yml?style=flat-square&color=161619&labelColor=0b0b0c&label=build" alt="Build status" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-E61919?style=flat-square&labelColor=0b0b0c" alt="GPL-3.0 license" /></a>
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-ececef?style=flat-square&labelColor=0b0b0c" alt="Platforms" />
   <img src="https://img.shields.io/badge/stack-Rust%20%2B%20Tauri%20v2%20%2B%20React-161619?style=flat-square&labelColor=0b0b0c" alt="Stack" />
@@ -58,7 +58,7 @@ GitHub Actions builds Windows, Linux, and macOS installers on each push to `main
 
 | Platform | Files | Setup note |
 | :--- | :--- | :--- |
-| Windows x64 | `Tactile_*_x64-setup.exe`, `.msi` | Run the branded NSIS setup. Close Logitech G HUB if you want Tactile to own HID++ writes. |
+| Windows x64 | `Tactile_*_x64-setup.exe` | Run the branded NSIS setup. Close Logitech G HUB if you want Tactile to own HID++ writes. |
 | Linux x64 | `Tactile_*_amd64.AppImage`, `.deb` | Copy [`linux/99-tactile.rules`](linux/99-tactile.rules) into `/etc/udev/rules.d/` once for non-root USB access. |
 | macOS | `Tactile_*.dmg` | Open the DMG and drag `Tactile.app` into Applications. |
 

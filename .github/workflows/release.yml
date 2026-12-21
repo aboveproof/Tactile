@@ -70,7 +70,7 @@ jobs:
           ### Downloads
           | Platform | File | Setup note |
           | :--- | :--- | :--- |
-          | Windows x64 | \`Tactile_${VERSION}_x64-setup.exe\`, \`.msi\` | Run the setup file. Close Logitech G HUB if you want Tactile to own HID++ writes. |
+          | Windows x64 | \`Tactile_${VERSION}_x64-setup.exe\` | Run the setup file. Close Logitech G HUB if you want Tactile to own HID++ writes. |
           | Linux x64 | \`Tactile_${VERSION}_amd64.AppImage\`, \`.deb\` | Copy \`linux/99-tactile.rules\` into \`/etc/udev/rules.d/\` once for non-root USB access. |
           | macOS | \`Tactile_${VERSION}_*.dmg\` | Open the DMG and drag \`Tactile.app\` into Applications. |
 
@@ -91,13 +91,15 @@ jobs:
       matrix:
         include:
           - platform: windows-latest
-            args: ""
+            args: "--bundles nsis"
           - platform: ubuntu-22.04
-            args: ""
+            args: "--bundles appimage,deb"
           - platform: macos-latest
-            args: ""
+            args: "--bundles dmg"
 
     runs-on: ${{ matrix.platform }}
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
 
@@ -115,12 +117,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          shared-key: tactile-release
+          cache-on-failure: true
 
       - name: Install Linux Tauri dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libudev-dev libhidapi-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libudev-dev libhidapi-dev libappindicator3-dev librsvg2-dev patchelf
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
