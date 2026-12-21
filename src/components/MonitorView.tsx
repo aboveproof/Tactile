@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
-import { getSystemTelemetry } from "../api";
-import type { DeviceSummary, SystemTelemetry } from "../types";
+import { getOpenLinkHubStatus, getSystemTelemetry } from "../api";
+import type { DeviceSummary, OpenLinkHubStatus, SystemTelemetry } from "../types";
 
 interface MonitorViewProps {
   devices: DeviceSummary[];
@@ -56,6 +56,7 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
 
 export const MonitorView: React.FC<MonitorViewProps> = ({ devices }) => {
   const [data, setData] = useState<SystemTelemetry | null>(null);
+  const [linkHub, setLinkHub] = useState<OpenLinkHubStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [ramHistory, setRamHistory] = useState<number[]>([]);
@@ -74,6 +75,9 @@ export const MonitorView: React.FC<MonitorViewProps> = ({ devices }) => {
     if (paused) return;
     let alive = true;
     const poll = () => {
+      getOpenLinkHubStatus()
+        .then((hub) => alive && setLinkHub(hub))
+        .catch(() => {});
       getSystemTelemetry()
         .then((t) => {
           if (!alive) return;
@@ -428,6 +432,52 @@ export const MonitorView: React.FC<MonitorViewProps> = ({ devices }) => {
                     </div>
                   ))}
                 </div>
+              </div>
+            </section>
+          )}
+
+          {/* Live OpenLinkHub Bridge (Corsair Coolers / Fans / Pumps on Linux) */}
+          {linkHub?.connected && (
+            <section className="lg:col-span-12 bg-[#111113] border border-[#222226] rounded-xl overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#0E0E10] border-b border-[#222226] flex items-center justify-between">
+                <span className="font-mono text-[11px] uppercase tracking-[0.08em] text-[#8C8C96]">
+                  OpenLinkHub Bridge ({linkHub.endpoint})
+                </span>
+                <span className="font-mono text-[10px] text-[#10B981]">
+                  ONLINE · {linkHub.device_count} DEVICES
+                </span>
+              </div>
+              <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                {linkHub.devices.map((dev) => (
+                  <div
+                    key={dev.id}
+                    className="p-4 rounded-lg bg-[#0B0B0C] border border-[#222226] space-y-2.5"
+                  >
+                    <div>
+                      <p className="text-xs font-semibold text-[#F2F2F5] truncate">{dev.product}</p>
+                      <p className="font-mono text-[10px] text-[#8C8C96] uppercase mt-0.5">
+                        {dev.device_type}
+                      </p>
+                    </div>
+                    {dev.channels.length > 0 && (
+                      <div className="divide-y divide-[#1A1A20] border-t border-[#1A1A20] pt-1.5">
+                        {dev.channels.map((ch) => (
+                          <div
+                            key={ch.name}
+                            className="py-1 flex items-center justify-between font-mono text-[11px] tabular"
+                          >
+                            <span className="text-[#9A9AA6] truncate pr-2">{ch.name}</span>
+                            <span className="text-[#F2F2F5] shrink-0">
+                              {ch.temp_celsius !== null ? `${ch.temp_celsius.toFixed(1)}°C` : ""}
+                              {ch.temp_celsius !== null && ch.rpm !== null ? " · " : ""}
+                              {ch.rpm !== null ? `${ch.rpm} RPM` : ""}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             </section>
           )}

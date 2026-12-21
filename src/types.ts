@@ -57,6 +57,27 @@ export interface SupportedDeviceEntry {
   capabilities: string[];
 }
 
+export interface OpenLinkHubChannel {
+  name: string;
+  rpm: number | null;
+  temp_celsius: number | null;
+}
+
+export interface OpenLinkHubDevice {
+  id: string;
+  product: string;
+  device_type: string;
+  channels: OpenLinkHubChannel[];
+}
+
+export interface OpenLinkHubStatus {
+  connected: boolean;
+  endpoint: string;
+  device_count: number;
+  devices: OpenLinkHubDevice[];
+  message: string;
+}
+
 export interface ActionResult {
   ok: boolean;
   message: string;

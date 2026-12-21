@@ -9,6 +9,7 @@ mod hotkeys;
 mod linux_backends;
 mod macro_engine;
 mod monitor;
+mod openlinkhub;
 mod openrgb;
 mod os_mouse;
 mod profiles;
@@ -46,6 +47,7 @@ use linux_backends::{
 };
 use macro_engine::play_macro_steps;
 use monitor::{list_running_apps, read_system_telemetry, SystemTelemetry};
+use openlinkhub::{probe_openlinkhub, OpenLinkHubStatus};
 use os_mouse::{get_os_mouse_settings, set_os_mouse_settings, OsMouseSettings};
 use openrgb::{probe_openrgb, set_openrgb_color, validate_openrgb_target, OpenRgbStatus};
 use profiles::{
@@ -185,6 +187,13 @@ fn parse_usb_vid_pid(device_id: &str) -> Option<(u16, u16)> {
     let rest = device_id.strip_prefix("usb-")?;
     let (v, p) = rest.split_once('-')?;
     Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
+}
+
+#[tauri::command]
+async fn get_openlinkhub_status_cmd() -> Result<OpenLinkHubStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| probe_openlinkhub(27003))
+        .await
+        .map_err(|e| format!("OpenLinkHub probe failed: {}", e))
 }
 
 #[tauri::command]
@@ -1952,6 +1961,7 @@ pub fn run() {
             list_running_apps_cmd,
             reset_device_config,
             list_global_hotkeys_cmd,
+            get_openlinkhub_status_cmd,
             get_supported_catalog_cmd,
             set_sensor_tuning,
             sample_screen_ambient_cmd,

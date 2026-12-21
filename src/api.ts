@@ -13,6 +13,7 @@ import type {
   HeadsetConfig,
   MacroRecord,
   MacroStep,
+  OpenLinkHubStatus,
   OsMouseSettings,
   ProfileRecord,
   SupportedDeviceEntry,
@@ -117,6 +118,10 @@ export async function listGlobalHotkeys(): Promise<GlobalHotkeyBinding[]> {
 
 export async function getSupportedCatalog(): Promise<SupportedDeviceEntry[]> {
   return callBackend<SupportedDeviceEntry[]>("get_supported_catalog_cmd");
+}
+
+export async function getOpenLinkHubStatus(): Promise<OpenLinkHubStatus> {
+  return callBackend<OpenLinkHubStatus>("get_openlinkhub_status_cmd");
 }
 
 export async function setSensorTuning(
