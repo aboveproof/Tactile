@@ -46,6 +46,7 @@ import {
   setOsMouseSettings,
   setPollingRate,
   setRgbConfig,
+  setSensorTuning,
   setSystemVolume,
   setTraySettings,
   toggleSystemMute,
@@ -67,6 +68,7 @@ import { KeyboardView } from "./components/KeyboardView";
 import { MacrosView } from "./components/MacrosView";
 import { MonitorView } from "./components/MonitorView";
 import { NumberStepper } from "./components/NumberStepper";
+import { SupportedView } from "./components/SupportedView";
 import { ToolsView } from "./components/ToolsView";
 import {
   IconArrowLeft,
@@ -108,7 +110,7 @@ import type {
   UpdateProgress,
 } from "./types";
 
-type NavTab = "devices" | "profiles" | "macros" | "tools" | "monitor" | "audio" | "rgb" | "system";
+type NavTab = "devices" | "profiles" | "macros" | "tools" | "monitor" | "audio" | "rgb" | "supported" | "system";
 type DeviceSubTab = "assignments" | "sensitivity" | "lighting";
 
 const ACTION_OPTIONS: { value: string; label: string }[] = [
@@ -127,6 +129,7 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
 ];
 
 const POLLING_RATES = [125, 250, 500, 1000];
+const PRO_POLLING_RATES = [125, 250, 500, 1000, 2000, 4000, 8000];
 const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
 
 export default function App() {
@@ -641,7 +644,8 @@ export default function App() {
           "5": "monitor",
           "6": "audio",
           "7": "rgb",
-          "8": "system",
+          "8": "supported",
+          "9": "system",
         };
         if (map[e.key]) {
           e.preventDefault();
@@ -817,6 +821,32 @@ export default function App() {
     if (res.config) setConfig(res.config);
     notify(res.message);
     await refreshAll();
+  };
+
+  const handleSensorTuning = async (patch: {
+    lod_mm?: number;
+    debounce_ms?: number;
+    motion_sync?: boolean;
+    angle_snapping?: boolean;
+    ripple_control?: boolean;
+  }) => {
+    if (!config) return;
+    const lod = patch.lod_mm ?? config.lod_mm ?? 1;
+    const db = patch.debounce_ms ?? config.debounce_ms ?? 4;
+    const ms = patch.motion_sync ?? config.motion_sync ?? false;
+    const asnap = patch.angle_snapping ?? config.angle_snapping ?? false;
+    const rip = patch.ripple_control ?? config.ripple_control ?? false;
+    setConfig({
+      ...config,
+      lod_mm: lod,
+      debounce_ms: db,
+      motion_sync: ms,
+      angle_snapping: asnap,
+      ripple_control: rip,
+    });
+    const res = await setSensorTuning(config.device_id, lod, db, ms, asnap, rip);
+    if (res.config) setConfig(res.config);
+    notify(res.message);
   };
 
   const handleButtonAction = async (buttonId: number, action: string) => {
@@ -1009,6 +1039,7 @@ export default function App() {
                 ["monitor", "Monitor"],
                 ["audio", "Audio"],
                 ["rgb", "OpenRGB"],
+                ["supported", "Supported"],
                 ["system", "Settings"],
               ] as [NavTab, string][]
             ).map(([key, label]) => {
@@ -1122,7 +1153,7 @@ export default function App() {
       <main className="flex-1 overflow-y-auto flex flex-col">
         {/* DEVICES INDEX */}
         {nav === "devices" && !selectedDevice && (
-          <div className="max-w-6xl w-full mx-auto p-8 flex flex-col min-h-full">
+          <div className="max-w-6xl w-full mx-auto p-8 flex flex-col min-h-full animate-view-in">
             <div className="shrink-0 flex items-end justify-between border-b border-[#222226] pb-4 mb-6">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96] mb-1">
@@ -1223,7 +1254,7 @@ export default function App() {
                       }
                     }}
                     onClick={() => void openDevice(dev)}
-                    className="group bg-[#111113] border border-[#222226] hover:border-[#3E3E48] hover:bg-[#141418] rounded-xl transition-colors p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
+                    className="group bg-[#111113] border border-[#222226] hover:border-[#3E3E48] hover:bg-[#141418] rounded-xl transition-all duration-150 hover:-translate-y-0.5 p-6 flex flex-col justify-between cursor-pointer focus:outline-none focus:border-[#F2F2F5]"
                   >
                     <div className="flex items-start justify-between gap-2 border-b border-[#222226] pb-3">
                       <div className="min-w-0">
@@ -1654,19 +1685,103 @@ export default function App() {
                       USB REPORT RATE
                     </p>
                     <h3 className="text-base font-semibold uppercase mt-0.5 mb-4">POLLING</h3>
-                    <div className="grid grid-cols-4 gap-px bg-[#222226] border border-[#222226]">
-                      {POLLING_RATES.map((rate) => (
+                    <div className="grid grid-cols-4 sm:grid-cols-7 gap-px bg-[#222226] border border-[#222226] rounded-lg overflow-hidden">
+                      {PRO_POLLING_RATES.map((rate) => (
                         <button
                           key={rate}
                           type="button"
                           onClick={() => handlePollingRate(rate)}
-                          className={`py-3 font-mono text-xs tabular transition-colors ${
+                          className={`py-2.5 font-mono text-[11px] tabular transition-colors ${
                             config.polling_rate === rate
                               ? "bg-[#ECECEF] text-[#0B0B0C] font-semibold"
                               : "bg-[#111113] text-[#86868F] hover:text-[#ECECEF]"
                           }`}
                         >
-                          {rate} HZ
+                          {rate >= 1000 ? `${rate / 1000}K` : rate}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Pro Sensor Tuning (OpenMouse / PAW3395 / PAW3950) */}
+                  <div className="p-6 space-y-4">
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#6E6E78]">
+                        OPTICAL SENSOR REGISTERS
+                      </p>
+                      <h3 className="text-base font-semibold uppercase mt-0.5">
+                        LOD, DEBOUNCE &amp; TRACKING
+                      </h3>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-1.5">
+                        <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96] block">
+                          Lift-Off Distance (LOD)
+                        </span>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {[1, 2].map((mm) => (
+                            <button
+                              key={mm}
+                              type="button"
+                              onClick={() => void handleSensorTuning({ lod_mm: mm })}
+                              className={`h-8 rounded-lg font-mono text-[11px] border transition-colors ${
+                                (config.lod_mm ?? 1) === mm
+                                  ? "bg-[#F2F2F5] border-[#F2F2F5] text-[#0B0B0C] font-semibold"
+                                  : "bg-[#0B0B0C] border-[#26262C] text-[#9A9AA6] hover:text-[#F2F2F5]"
+                              }`}
+                            >
+                              {mm} mm {mm === 1 ? "(Low)" : "(High)"}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.08em] text-[#8C8C96] tabular">
+                          <span>Click Debounce</span>
+                          <span className="text-[#F2F2F5] font-semibold">
+                            {config.debounce_ms ?? 4} ms
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={16}
+                          step={1}
+                          value={config.debounce_ms ?? 4}
+                          onChange={(e) =>
+                            setConfig({ ...config, debounce_ms: Number(e.target.value) })
+                          }
+                          onPointerUp={(e) =>
+                            void handleSensorTuning({
+                              debounce_ms: Number((e.target as HTMLInputElement).value),
+                            })
+                          }
+                          className="hw-slider"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          ["motion_sync", "Motion Sync", config.motion_sync ?? false],
+                          ["angle_snapping", "Angle Snap", config.angle_snapping ?? false],
+                          ["ripple_control", "Ripple Ctrl", config.ripple_control ?? false],
+                        ] as const
+                      ).map(([field, label, enabled]) => (
+                        <button
+                          key={field}
+                          type="button"
+                          onClick={() => void handleSensorTuning({ [field]: !enabled })}
+                          className={`h-8 px-2.5 rounded-lg font-mono text-[10px] uppercase tracking-[0.06em] border transition-colors ${
+                            enabled
+                              ? "bg-[#1A0D0E] border-[#E61919] text-[#F2F2F5] font-semibold"
+                              : "bg-[#0B0B0C] border-[#26262C] text-[#8C8C96] hover:text-[#F2F2F5]"
+                          }`}
+                        >
+                          {label}: {enabled ? "ON" : "OFF"}
                         </button>
                       ))}
                     </div>
@@ -1970,8 +2085,11 @@ export default function App() {
           />
         )}
 
-        {/* MONITOR (CPU, RAM, THERMALS, BATTERIES) */}
+        {/* MONITOR (CPU, RAM, GPU, THERMALS, BATTERIES) */}
         {nav === "monitor" && <MonitorView devices={devices} />}
+
+        {/* SUPPORTED HARDWARE PROTOCOL MATRIX */}
+        {nav === "supported" && <SupportedView />}
 
         {/* TOOLS (HZ TESTER, SWITCH TESTER, EDPI, CPI, REACTION) */}
         {nav === "tools" && (
@@ -1980,7 +2098,7 @@ export default function App() {
 
         {/* PROFILES */}
         {nav === "profiles" && (
-          <div className="max-w-5xl w-full mx-auto p-8 space-y-6">
+          <div className="max-w-5xl w-full mx-auto p-8 space-y-6 animate-view-in">
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96]">
@@ -2253,7 +2371,7 @@ export default function App() {
 
         {/* AUDIO / PIPEWIRE & MIXER */}
         {nav === "audio" && (
-          <div className="max-w-5xl w-full mx-auto p-8 space-y-6">
+          <div className="max-w-5xl w-full mx-auto p-8 space-y-6 animate-view-in">
             <div className="flex items-end justify-between border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
@@ -3131,7 +3249,7 @@ export default function App() {
           {toasts.map((t) => (
             <div
               key={t.id}
-              className="pointer-events-auto px-3.5 py-2 rounded-lg bg-[#141418] border border-[#32323A] shadow-xl flex items-center gap-2.5 text-xs text-[#F2F2F5] max-w-sm"
+              className="pointer-events-auto animate-toast-in px-3.5 py-2 rounded-lg bg-[#141418] border border-[#32323A] shadow-xl flex items-center gap-2.5 text-xs text-[#F2F2F5] max-w-sm"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[#E61919] shrink-0" />
               <span className="truncate">{t.text}</span>
@@ -3147,7 +3265,7 @@ export default function App() {
           onClick={() => setShortcutsOpen(false)}
         >
           <div
-            className="w-full max-w-md bg-[#111113] border border-[#32323A] rounded-xl overflow-hidden shadow-2xl"
+            className="w-full max-w-md bg-[#111113] border border-[#32323A] rounded-xl overflow-hidden shadow-2xl animate-modal-in"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-5 py-3.5 border-b border-[#222226] flex items-center justify-between">

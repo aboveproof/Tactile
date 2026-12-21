@@ -114,3 +114,56 @@ input[type="range"].hw-slider::-webkit-slider-thumb:active {
 ::-webkit-scrollbar-thumb:hover {
   background: #3a3a44;
 }
+
+@keyframes tactileViewIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes tactileModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes tactileToastIn {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.animate-view-in {
+  animation: tactileViewIn 180ms var(--ease-out) both;
+}
+
+.animate-modal-in {
+  animation: tactileModalIn 160ms var(--ease-out) both;
+}
+
+.animate-toast-in {
+  animation: tactileToastIn 180ms var(--ease-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-view-in,
+  .animate-modal-in,
+  .animate-toast-in {
+    animation: none !important;
+  }
+}

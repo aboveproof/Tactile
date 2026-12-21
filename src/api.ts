@@ -15,6 +15,7 @@ import type {
   MacroStep,
   OsMouseSettings,
   ProfileRecord,
+  SupportedDeviceEntry,
   SystemBackends,
   SystemTelemetry,
   TraySettings,
@@ -112,6 +113,28 @@ export async function sampleScreenAmbient(): Promise<string> {
 
 export async function listGlobalHotkeys(): Promise<GlobalHotkeyBinding[]> {
   return callBackend<GlobalHotkeyBinding[]>("list_global_hotkeys_cmd");
+}
+
+export async function getSupportedCatalog(): Promise<SupportedDeviceEntry[]> {
+  return callBackend<SupportedDeviceEntry[]>("get_supported_catalog_cmd");
+}
+
+export async function setSensorTuning(
+  deviceId: string,
+  lodMm: number,
+  debounceMs: number,
+  motionSync: boolean,
+  angleSnapping: boolean,
+  rippleControl: boolean
+): Promise<ActionResult> {
+  return callBackend<ActionResult>("set_sensor_tuning", {
+    deviceId,
+    lodMm,
+    debounceMs,
+    motionSync,
+    angleSnapping,
+    rippleControl,
+  });
 }
 
 export async function encodeShareCode(kind: "profile" | "macro", id: string): Promise<string> {

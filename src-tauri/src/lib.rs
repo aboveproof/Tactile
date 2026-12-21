@@ -1,5 +1,8 @@
 mod audio_mixer;
+mod compx_hid;
 mod corsair_headset;
+mod corsair_mouse_hid;
+mod device_catalog;
 mod gist_sync;
 mod hid_backend;
 mod hotkeys;
@@ -19,6 +22,11 @@ use audio_mixer::{
     get_audio_mixer, set_app_audio_mute, set_app_audio_volume, set_default_audio_endpoint,
     set_system_volume, toggle_system_mute, AudioMixerState,
 };
+use compx_hid::{
+    apply_compx_dpi, apply_compx_polling_rate, apply_compx_sensor_tuning, COMPX_VIDS,
+};
+use corsair_mouse_hid::{apply_corsair_mouse_dpi, apply_corsair_mouse_polling_rate, CORSAIR_VID};
+use device_catalog::{get_supported_catalog, SupportedDeviceEntry};
 use hotkeys::{list_global_hotkeys, spawn_global_hotkey_listener, GlobalHotkeyBinding};
 use screen_sync::sample_screen_ambient_hex;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
@@ -171,6 +179,80 @@ fn save_device_override(
     store.sanitize();
     save_store(&store)?;
     Ok("Device customization saved".into())
+}
+
+fn parse_usb_vid_pid(device_id: &str) -> Option<(u16, u16)> {
+    let rest = device_id.strip_prefix("usb-")?;
+    let (v, p) = rest.split_once('-')?;
+    Some((u16::from_str_radix(v, 16).ok()?, u16::from_str_radix(p, 16).ok()?))
+}
+
+#[tauri::command]
+fn get_supported_catalog_cmd() -> Vec<SupportedDeviceEntry> {
+    get_supported_catalog()
+}
+
+#[tauri::command]
+fn set_sensor_tuning(
+    device_id: String,
+    lod_mm: u8,
+    debounce_ms: u8,
+    motion_sync: bool,
+    angle_snapping: bool,
+    ripple_control: bool,
+    state: State<SharedState>,
+) -> ActionResult {
+    let lod = if lod_mm <= 1 { 1 } else { 2 };
+    let db = debounce_ms.min(16);
+    let updated = {
+        let mut store = state.lock_store();
+        let cfg = store
+            .device_configs
+            .entry(device_id.clone())
+            .or_insert_with(|| default_device_config(&device_id, "Mouse"));
+        cfg.lod_mm = lod;
+        cfg.debounce_ms = db;
+        cfg.motion_sync = motion_sync;
+        cfg.angle_snapping = angle_snapping;
+        cfg.ripple_control = ripple_control;
+        let cloned = cfg.clone();
+        let _ = save_store(&store);
+        cloned
+    };
+
+    if let Some((vid, pid)) = parse_usb_vid_pid(&device_id) {
+        if COMPX_VIDS.contains(&vid) {
+            return match apply_compx_sensor_tuning(
+                vid,
+                pid,
+                lod,
+                db,
+                motion_sync,
+                angle_snapping,
+                ripple_control,
+            ) {
+                Ok(()) => ActionResult {
+                    ok: true,
+                    message: format!("Applied LOD {}mm · {}ms debounce on hardware", lod, db),
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved sensor tuning (hardware note: {})", err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            };
+        }
+    }
+
+    ActionResult {
+        ok: true,
+        message: format!("Saved sensor tuning (LOD {}mm · {}ms debounce)", lod, db),
+        hardware_applied: false,
+        config: Some(updated),
+    }
 }
 
 #[tauri::command]
@@ -529,6 +611,52 @@ fn apply_dpi_config(
                 config: Some(updated),
             },
         }
+    } else if let Some((vid, pid)) = parse_usb_vid_pid(&device_id) {
+        if COMPX_VIDS.contains(&vid) {
+            match apply_compx_dpi(vid, pid, target_dpi) {
+                Ok(()) => ActionResult {
+                    ok: true,
+                    message: format!("Applied {} DPI over Compx HID", target_dpi),
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved {} DPI (Compx note: {})", target_dpi, err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            }
+        } else if vid == CORSAIR_VID {
+            match apply_corsair_mouse_dpi(pid, target_dpi) {
+                Ok(()) => ActionResult {
+                    ok: true,
+                    message: format!("Applied {} DPI over Corsair HID", target_dpi),
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved {} DPI (Corsair note: {})", target_dpi, err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            }
+        } else if let Ok(msg) = apply_ratbag_dpi(&updated.name, target_dpi) {
+            ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            }
+        } else {
+            ActionResult {
+                ok: true,
+                message: format!("Saved {} DPI in profile", target_dpi),
+                hardware_applied: false,
+                config: Some(updated),
+            }
+        }
     } else if let Ok(msg) = apply_ratbag_dpi(&updated.name, target_dpi) {
         ActionResult {
             ok: true,
@@ -548,7 +676,7 @@ fn apply_dpi_config(
 
 #[tauri::command]
 fn set_polling_rate(device_id: String, polling_rate: u16, state: State<SharedState>) -> ActionResult {
-    if !matches!(polling_rate, 125 | 250 | 500 | 1000) {
+    if !matches!(polling_rate, 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000) {
         return ActionResult {
             ok: false,
             message: format!("Invalid polling rate: {} Hz", polling_rate),
@@ -619,6 +747,52 @@ fn set_polling_rate(device_id: String, polling_rate: u16, state: State<SharedSta
                 hardware_applied: false,
                 config: Some(updated),
             },
+        }
+    } else if let Some((vid, pid)) = parse_usb_vid_pid(&device_id) {
+        if COMPX_VIDS.contains(&vid) {
+            match apply_compx_polling_rate(vid, pid, polling_rate) {
+                Ok(()) => ActionResult {
+                    ok: true,
+                    message: format!("Applied {} Hz over Compx HID", polling_rate),
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved {} Hz (Compx note: {})", polling_rate, err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            }
+        } else if vid == CORSAIR_VID {
+            match apply_corsair_mouse_polling_rate(pid, polling_rate) {
+                Ok(()) => ActionResult {
+                    ok: true,
+                    message: format!("Applied {} Hz over Corsair HID", polling_rate),
+                    hardware_applied: true,
+                    config: Some(updated),
+                },
+                Err(err) => ActionResult {
+                    ok: true,
+                    message: format!("Saved {} Hz (Corsair note: {})", polling_rate, err),
+                    hardware_applied: false,
+                    config: Some(updated),
+                },
+            }
+        } else if let Ok(msg) = apply_ratbag_rate(&updated.name, polling_rate) {
+            ActionResult {
+                ok: true,
+                message: msg,
+                hardware_applied: true,
+                config: Some(updated),
+            }
+        } else {
+            ActionResult {
+                ok: true,
+                message: format!("Saved {} Hz polling rate", polling_rate),
+                hardware_applied: false,
+                config: Some(updated),
+            }
         }
     } else if let Ok(msg) = apply_ratbag_rate(&updated.name, polling_rate) {
         ActionResult {
@@ -1778,6 +1952,8 @@ pub fn run() {
             list_running_apps_cmd,
             reset_device_config,
             list_global_hotkeys_cmd,
+            get_supported_catalog_cmd,
+            set_sensor_tuning,
             sample_screen_ambient_cmd,
             set_app_audio_volume_cmd,
             set_app_audio_mute_cmd,

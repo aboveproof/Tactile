@@ -37,7 +37,24 @@ export interface DeviceConfig {
   rgb_mode: "fixed" | "breathing" | "cycle" | "off" | string;
   rgb_color: string;
   rgb_brightness: number;
+  lod_mm?: number;
+  debounce_ms?: number;
+  motion_sync?: boolean;
+  angle_snapping?: boolean;
+  ripple_control?: boolean;
   buttons: ButtonMapping[];
+}
+
+export interface SupportedDeviceEntry {
+  vid: string;
+  pid: string;
+  brand: string;
+  name: string;
+  kind: string;
+  protocol: string;
+  max_hz: number;
+  wireless: boolean;
+  capabilities: string[];
 }
 
 export interface ActionResult {

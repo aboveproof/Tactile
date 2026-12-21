@@ -20,6 +20,10 @@ const KNOWN_VENDORS: &[(u16, &str)] = &[
     (0x361D, "Finalmouse"),
     (0x3367, "Endgame Gear"),
     (0x3554, "Lamzu"),
+    (0x373B, "ATK / VXE"),
+    (0x248A, "Delux / AJAZZ"),
+    (0x25A7, "Pulsar / Ninjutso"),
+    (0x1D57, "Compx Wireless"),
     (0x3057, "Zowie"),
     (0x2516, "Cooler Master"),
     (0x0FD9, "Elgato"),
@@ -94,6 +98,13 @@ pub struct ButtonMapping {
     pub action: String, // "left_click" | "right_click" | "middle_click" | "back" | "forward" | "dpi_up" | "dpi_down" | "dpi_shift" | "profile_cycle" | "scroll_left" | "scroll_right" | "disabled" | "key:<name>"
 }
 
+fn default_lod() -> u8 {
+    1
+}
+fn default_debounce() -> u8 {
+    4
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeviceConfig {
     pub device_id: String,
@@ -107,6 +118,16 @@ pub struct DeviceConfig {
     pub rgb_mode: String, // "fixed" | "breathing" | "cycle" | "off"
     pub rgb_color: String,
     pub rgb_brightness: u8,
+    #[serde(default = "default_lod")]
+    pub lod_mm: u8,
+    #[serde(default = "default_debounce")]
+    pub debounce_ms: u8,
+    #[serde(default)]
+    pub motion_sync: bool,
+    #[serde(default)]
+    pub angle_snapping: bool,
+    #[serde(default)]
+    pub ripple_control: bool,
     pub buttons: Vec<ButtonMapping>,
 }
 
@@ -164,6 +185,11 @@ pub fn default_device_config(device_id: &str, name: &str) -> DeviceConfig {
         rgb_mode: "fixed".into(),
         rgb_color: "#00b8fc".into(),
         rgb_brightness: 80,
+        lod_mm: 1,
+        debounce_ms: 4,
+        motion_sync: false,
+        angle_snapping: false,
+        ripple_control: false,
         buttons: default_g502_buttons(),
     }
 }
@@ -405,6 +431,8 @@ pub fn enumerate_hid_devices(
                     .and_then(|t| t.battery_percent)
             } else if vid == crate::razer_hid::RAZER_VID && wireless {
                 crate::razer_hid::read_razer_battery(pid).ok()
+            } else if crate::compx_hid::COMPX_VIDS.contains(&vid) && wireless {
+                crate::compx_hid::read_compx_battery(vid, pid).ok()
             } else {
                 None
             };
@@ -413,10 +441,14 @@ pub fn enumerate_hid_devices(
                 "hid++"
             } else if vid == crate::corsair_headset::CORSAIR_VID && kind == "headset" {
                 "corsair-hid"
+            } else if vid == crate::corsair_mouse_hid::CORSAIR_VID && kind == "mouse" {
+                "corsair-mouse-hid"
             } else if vid == crate::razer_hid::RAZER_VID {
                 "openrazer-hid"
             } else if vid == crate::steelseries_hid::STEELSERIES_VID {
                 "rivalcfg-hid"
+            } else if crate::compx_hid::COMPX_VIDS.contains(&vid) {
+                "compx-hid"
             } else {
                 "usb-hid"
             };
