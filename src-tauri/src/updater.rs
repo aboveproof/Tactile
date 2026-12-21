@@ -378,11 +378,19 @@ pub fn download_and_install_update(
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x00000200;
         let current_exe = std::env::current_exe()
             .ok()
             .map(|p| p.to_string_lossy().to_string())
             .unwrap_or_default();
         let dest_str = dest_path.to_string_lossy().to_string();
+        let pid_str = std::process::id().to_string();
+        let log_path = dirs::config_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("tactile")
+            .join("updater.log")
+            .to_string_lossy()
+            .to_string();
 
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
         let ps = std::path::PathBuf::from(&system_root)
@@ -391,24 +399,50 @@ pub fn download_and_install_update(
             .join("v1.0")
             .join("powershell.exe");
 
-        // Pass paths strictly via environment variables (zero shell quoting / metacharacter injection)
+        // Wait for Tactile PID to exit cleanly so WebView2 releases locks, run silent setup, then relaunch Tactile
         let ps_cmd = if lower_name.ends_with(".exe") {
-            "Start-Sleep -Seconds 1; Start-Process -Wait -FilePath $env:TACTILE_INSTALLER -ArgumentList '/S'; if ($env:TACTILE_RELAUNCH -and (Test-Path $env:TACTILE_RELAUNCH)) { Start-Process -FilePath $env:TACTILE_RELAUNCH }"
+            r#"
+$ErrorActionPreference = 'Continue'
+try { Wait-Process -Id ([int]$env:TACTILE_PID) -Timeout 15 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Milliseconds 900
+$p = Start-Process -FilePath $env:TACTILE_INSTALLER -ArgumentList '/S' -Wait -PassThru
+Start-Sleep -Milliseconds 900
+$target = $env:TACTILE_RELAUNCH
+$defaultInstall = Join-Path $env:LOCALAPPDATA 'Tactile\tactile.exe'
+if (-not ($target -and (Test-Path $target)) -and (Test-Path $defaultInstall)) { $target = $defaultInstall }
+if ($target -and (Test-Path $target)) {
+  Start-Process -FilePath $target
+} else {
+  "Update finished (exit $($p.ExitCode)) but relaunch target missing: $target" | Out-File -FilePath $env:TACTILE_UPDATER_LOG -Encoding utf8
+}
+"#
         } else {
-            "Start-Sleep -Seconds 1; Start-Process -Wait -FilePath msiexec.exe -ArgumentList @('/i', $env:TACTILE_INSTALLER, '/passive', '/norestart'); if ($env:TACTILE_RELAUNCH -and (Test-Path $env:TACTILE_RELAUNCH)) { Start-Process -FilePath $env:TACTILE_RELAUNCH }"
+            r#"
+$ErrorActionPreference = 'Continue'
+try { Wait-Process -Id ([int]$env:TACTILE_PID) -Timeout 15 -ErrorAction SilentlyContinue } catch {}
+Start-Sleep -Milliseconds 900
+Start-Process -FilePath msiexec.exe -ArgumentList @('/i', $env:TACTILE_INSTALLER, '/passive', '/norestart') -Wait
+Start-Sleep -Milliseconds 900
+$target = $env:TACTILE_RELAUNCH
+$defaultInstall = Join-Path $env:LOCALAPPDATA 'Tactile\tactile.exe'
+if (-not ($target -and (Test-Path $target)) -and (Test-Path $defaultInstall)) { $target = $defaultInstall }
+if ($target -and (Test-Path $target)) { Start-Process -FilePath $target }
+"#
         };
 
         std::process::Command::new(&ps)
             .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_cmd])
+            .env("TACTILE_PID", &pid_str)
             .env("TACTILE_INSTALLER", &dest_str)
             .env("TACTILE_RELAUNCH", &current_exe)
-            .creation_flags(CREATE_NO_WINDOW)
+            .env("TACTILE_UPDATER_LOG", &log_path)
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
             .spawn()
             .map_err(|e| format!("Failed to launch Windows updater helper: {}", e))?;
 
         let handle = app.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
+            std::thread::sleep(Duration::from_millis(250));
             handle.exit(0);
         });
     }

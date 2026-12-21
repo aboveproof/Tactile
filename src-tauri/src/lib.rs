@@ -35,8 +35,8 @@ use macro_engine::play_macro_steps;
 use monitor::{read_system_telemetry, SystemTelemetry};
 use openrgb::{probe_openrgb, set_openrgb_color, validate_openrgb_target, OpenRgbStatus};
 use profiles::{
-    load_store, save_store, AppSettings, AppStore, DeviceOverride, HeadsetConfig, MacroRecord,
-    MacroStep, ProfileRecord, TraySettings,
+    load_store, save_store, store_path, AppSettings, AppStore, DeviceOverride, HeadsetConfig,
+    MacroRecord, MacroStep, ProfileRecord, TraySettings,
 };
 use razer_hid::{apply_razer_dpi, apply_razer_polling_rate, apply_razer_rgb};
 use steelseries_hid::{
@@ -1048,6 +1048,50 @@ fn import_store_json(
 }
 
 #[tauri::command]
+fn get_config_dir_path() -> String {
+    store_path()
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "AppData/tactile".into())
+}
+
+#[tauri::command]
+fn open_config_folder(window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
+    let dir = store_path()
+        .parent()
+        .map(|p| p.to_path_buf())
+        .ok_or_else(|| "Config directory not found".to_string())?;
+    let _ = std::fs::create_dir_all(&dir);
+    #[cfg(target_os = "windows")]
+    {
+        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        let explorer = std::path::PathBuf::from(system_root).join("explorer.exe");
+        std::process::Command::new(explorer)
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Explorer: {}", e))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open folder: {}", e))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open Finder: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn get_tray_settings(state: State<SharedState>) -> TraySettings {
     state.lock_store().tray.clone()
 }
@@ -1611,6 +1655,8 @@ pub fn run() {
             delete_profile,
             export_store_json,
             import_store_json,
+            get_config_dir_path,
+            open_config_folder,
             open_main_tab,
             quit_app,
             check_updates,

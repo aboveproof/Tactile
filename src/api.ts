@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import type {
@@ -374,6 +375,26 @@ export async function importStoreJson(rawJson: string): Promise<string> {
   return "Imported configuration (preview)";
 }
 
+export async function getAppVersion(): Promise<string> {
+  if (isTauri) {
+    try {
+      return await getVersion();
+    } catch {
+      return "0.3.1";
+    }
+  }
+  return "0.3.1";
+}
+
+export async function getConfigDirPath(): Promise<string> {
+  if (isTauri) return invoke<string>("get_config_dir_path");
+  return "%APPDATA%\\tactile";
+}
+
+export async function openConfigFolder(): Promise<void> {
+  if (isTauri) await invoke("open_config_folder");
+}
+
 export async function openMainTab(tab: string): Promise<void> {
   if (isTauri) await invoke("open_main_tab", { tab });
 }
@@ -477,8 +498,8 @@ let mockHeadset: HeadsetConfig = {
 export async function checkUpdates(): Promise<UpdateInfo> {
   if (isTauri) return invoke<UpdateInfo>("check_updates");
   return {
-    current_version: "0.3.0",
-    latest_version: "0.3.0",
+    current_version: "0.3.1",
+    latest_version: "0.3.1",
     update_available: false,
     release_url: "https://github.com/aboveproof/Tactile/releases/latest",
     download_url: null,

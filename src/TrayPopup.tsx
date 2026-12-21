@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import {
   applyDpiConfig,
+  getAppVersion,
   getDeviceConfig,
   listDevices,
   openMainTab,
@@ -23,6 +24,7 @@ import type { DeviceSummary } from "./types";
 export const TrayPopup: React.FC = () => {
   const [devices, setDevices] = useState<DeviceSummary[]>([]);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [appVersion, setAppVersion] = useState<string>("0.3.1");
 
   const load = async () => {
     const devs = await listDevices();
@@ -31,6 +33,7 @@ export const TrayPopup: React.FC = () => {
 
   useEffect(() => {
     void load();
+    void getAppVersion().then(setAppVersion);
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
@@ -169,7 +172,7 @@ export const TrayPopup: React.FC = () => {
           className="w-full h-10 px-4 flex items-center justify-between text-left hover:bg-[#1A0D0E] hover:text-[#F2F2F5] text-[#B4B4BE] transition-colors"
         >
           <span className="text-[13px] font-medium">Quit Tactile</span>
-          <span className="font-mono text-[11px] text-[#8C8C96]">v0.1.0</span>
+          <span className="font-mono text-[11px] text-[#8C8C96]">v{appVersion}</span>
         </button>
       </div>
     </div>

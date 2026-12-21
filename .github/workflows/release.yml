@@ -144,11 +144,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag_name }}
+          REPO: ${{ github.repository }}
         run: |
           mkdir -p dist-assets
-          gh release download "$TAG" -D dist-assets --clobber
+          gh release download "$TAG" --repo "$REPO" -D dist-assets --clobber
           rm -f dist-assets/SHA256SUMS.txt
           cd dist-assets
+          if [ -z "$(ls -A .)" ]; then
+            echo "No release assets found to hash"
+            exit 0
+          fi
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          gh release upload "$TAG" SHA256SUMS.txt --clobber
+          gh release upload "$TAG" SHA256SUMS.txt --repo "$REPO" --clobber

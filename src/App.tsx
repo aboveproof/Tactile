@@ -8,8 +8,10 @@ import {
   encodeShareCode,
   exportStoreJson,
   getAppSettings,
+  getAppVersion,
   getAudioMixer,
   getCloudGistId,
+  getConfigDirPath,
   getDeviceConfig,
   getMacros,
   getProfiles,
@@ -20,6 +22,7 @@ import {
   installUpdate,
   listDevices,
   listOsCameras,
+  openConfigFolder,
   openReleaseUrl,
   pullCloudGist,
   pushCloudGist,
@@ -100,7 +103,7 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
 
 const POLLING_RATES = [125, 250, 500, 1000];
 const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.3.1";
 
 export default function App() {
   const [nav, setNav] = useState<NavTab>("devices");
@@ -119,6 +122,8 @@ export default function App() {
   const [backends, setBackends] = useState<SystemBackends | null>(null);
   const [audioMixer, setAudioMixer] = useState<AudioMixerState | null>(null);
   const [profileShareInput, setProfileShareInput] = useState<string>("");
+  const [configDirPath, setConfigDirPath] = useState<string>("%APPDATA%\\tactile");
+  const [liveVersion, setLiveVersion] = useState<string>(APP_VERSION);
   const [traySettings, setTrayState] = useState<TraySettings>({
     close_to_tray: true,
     start_minimized: false,
@@ -154,7 +159,7 @@ export default function App() {
   };
 
   const refreshAll = async () => {
-    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams, mixer] = await Promise.all([
+    const [devs, [actId, profs], sys, tray, settings, macs, gid, osCams, mixer, cfgDir, ver] = await Promise.all([
       listDevices(),
       getProfiles(),
       getSystemBackends(),
@@ -164,6 +169,8 @@ export default function App() {
       getCloudGistId(),
       listOsCameras().catch(() => [] as string[]),
       getAudioMixer().catch(() => null),
+      getConfigDirPath().catch(() => "%APPDATA%\\tactile"),
+      getAppVersion().catch(() => APP_VERSION),
     ]);
     const mergedDevices: DeviceSummary[] = [...devs];
 
@@ -246,6 +253,8 @@ export default function App() {
     setProfiles(profs);
     setBackends(sys);
     setAudioMixer(mixer);
+    setConfigDirPath(cfgDir);
+    setLiveVersion(ver);
     setTrayState(tray);
     setAppState(settings);
     setMacros(macs);
@@ -2356,8 +2365,27 @@ export default function App() {
               </div>
             </div>
 
-            {/* Runtime Backends */}
+            {/* Runtime Backends & Local AppData Storage */}
             <dl className="bg-[#111113] border border-[#222226] rounded-xl overflow-hidden divide-y divide-[#222226] font-mono text-xs">
+              <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <dt className="text-[#86868F]">LOCAL DATA FOLDER (APPDATA)</dt>
+                  <dd className="text-[#ECECEF] mt-0.5 truncate">{configDirPath}</dd>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await openConfigFolder();
+                    } catch (err) {
+                      notify(String(err));
+                    }
+                  }}
+                  className="h-8 px-3 rounded-lg border border-[#26262C] bg-[#0B0B0C] hover:border-[#F2F2F5] text-[11px] text-[#F2F2F5]"
+                >
+                  Open Folder
+                </button>
+              </div>
               <div className="p-4 flex items-center justify-between">
                 <dt className="text-[#86868F]">HID++ 2.0 (DIRECT USB / HIDAPI)</dt>
                 <dd className="text-[#ECECEF]">ONLINE</dd>
@@ -2423,7 +2451,7 @@ export default function App() {
                 : `Install v${updateInfo.latest_version}`}
             </button>
           )}
-          <span>Tactile v{updateInfo?.current_version ?? APP_VERSION} · GPL-3.0</span>
+          <span>Tactile v{updateInfo?.current_version ?? liveVersion} · GPL-3.0</span>
         </div>
       </footer>
     </div>

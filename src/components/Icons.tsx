@@ -6,9 +6,11 @@ interface IconProps {
 
 export const IconTactileMark: React.FC<IconProps> = ({ className = "w-5 h-5" }) => (
   <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
-    <rect x="2" y="2" width="20" height="20" stroke="currentColor" strokeWidth="1.5" />
-    <path d="M6 8H18M12 8V18" stroke="currentColor" strokeWidth="1.75" strokeLinecap="square" />
-    <rect x="16" y="16" width="2.5" height="2.5" fill="#E61919" />
+    <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="#141418" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.2" />
+    <rect x="3.5" y="3.5" width="17" height="17" rx="3.8" fill="#0B0B0E" stroke="currentColor" strokeOpacity="0.14" strokeWidth="0.9" />
+    <rect x="6.5" y="7" width="11" height="2.4" rx="0.8" fill="currentColor" />
+    <rect x="10.8" y="8.2" width="2.4" height="9.2" rx="0.8" fill="currentColor" />
+    <rect x="15.8" y="15.2" width="2.6" height="2.6" rx="0.7" fill="#E61919" />
   </svg>
 );
 
