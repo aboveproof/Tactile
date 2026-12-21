@@ -94,7 +94,10 @@ export const ControllerView: React.FC<ControllerViewProps> = ({ device, onBack, 
     let raf = 0;
     const poll = () => {
       const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-      const pad = pads.find((p) => p && (p.id === device.name || p.connected)) ?? null;
+      const pad =
+        pads.find((p) => p && p.connected && p.id === device.name) ??
+        pads.find((p) => p && p.connected) ??
+        null;
       if (pad) {
         setSnap({
           axes: [
@@ -107,6 +110,12 @@ export const ControllerView: React.FC<ControllerViewProps> = ({ device, onBack, 
           connected: true,
           hasRumble: Boolean((pad as Gamepad & { vibrationActuator?: unknown }).vibrationActuator),
         });
+      } else {
+        setSnap((prev) =>
+          prev.connected
+            ? { axes: [0, 0, 0, 0], buttons: [], connected: false, hasRumble: false }
+            : prev
+        );
       }
       raf = requestAnimationFrame(poll);
     };

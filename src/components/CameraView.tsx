@@ -24,7 +24,8 @@ export const CameraView: React.FC<CameraViewProps> = ({ device, onBack, notify }
   const [streamError, setStreamError] = useState<string | null>(null);
   const [actualRes, setActualRes] = useState<string>("—");
 
-  const mediaDeviceId = device.id.startsWith("camera-") ? device.id.slice("camera-".length) : undefined;
+  const rawMediaId = device.id.startsWith("camera-") ? device.id.slice("camera-".length) : undefined;
+  const mediaDeviceId = rawMediaId && !/^\d+$/.test(rawMediaId) ? rawMediaId : undefined;
 
   useEffect(() => {
     let active = true;
@@ -36,14 +37,23 @@ export const CameraView: React.FC<CameraViewProps> = ({ device, onBack, notify }
       }
       setStreamError(null);
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            ...(mediaDeviceId ? { deviceId: { exact: mediaDeviceId } } : {}),
-            width: { ideal: w },
-            height: { ideal: h },
-          },
-          audio: false,
-        });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              ...(mediaDeviceId ? { deviceId: { exact: mediaDeviceId } } : {}),
+              width: { ideal: w },
+              height: { ideal: h },
+            },
+            audio: false,
+          });
+        } catch {
+          // Fallback to default camera without exact deviceId constraint
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { width: { ideal: w }, height: { ideal: h } },
+            audio: false,
+          });
+        }
         if (!active) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -73,14 +83,18 @@ export const CameraView: React.FC<CameraViewProps> = ({ device, onBack, notify }
     };
   }, [mediaDeviceId, resolution]);
 
-  // Forward zoom/brightness/contrast/saturation to UVC hardware track constraints when supported
+  // Forward zoom to UVC hardware track constraints when supported (including reset back to 100%)
   useEffect(() => {
     const track = streamRef.current?.getVideoTracks()[0];
     if (!track || typeof track.applyConstraints !== "function") return;
-    const adv: Record<string, number> = {};
-    if (zoom > 100) adv.zoom = zoom / 100;
-    if (Object.keys(adv).length > 0) {
-      void track.applyConstraints({ advanced: [adv as MediaTrackConstraintSet] }).catch(() => {});
+    const caps =
+      typeof track.getCapabilities === "function"
+        ? (track.getCapabilities() as { zoom?: unknown })
+        : null;
+    if (caps?.zoom) {
+      void track
+        .applyConstraints({ advanced: [{ zoom: zoom / 100 } as MediaTrackConstraintSet] })
+        .catch(() => {});
     }
   }, [zoom]);
 

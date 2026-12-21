@@ -266,7 +266,10 @@ fn apply_dpi_config(
             },
         }
     } else if let Some(pid) = parse_razer_pid(&device_id) {
-        match apply_razer_dpi(pid, target_dpi).or_else(|_| apply_ratbag_dpi(&updated.name, target_dpi)) {
+        let res = apply_razer_dpi(pid, target_dpi).or_else(|e| {
+            apply_ratbag_dpi(&updated.name, target_dpi).map_err(|_| e)
+        });
+        match res {
             Ok(msg) => ActionResult {
                 ok: true,
                 message: msg,
@@ -281,7 +284,10 @@ fn apply_dpi_config(
             },
         }
     } else if let Some(pid) = parse_steelseries_pid(&device_id) {
-        match apply_steelseries_dpi(pid, target_dpi).or_else(|_| apply_ratbag_dpi(&updated.name, target_dpi)) {
+        let res = apply_steelseries_dpi(pid, target_dpi).or_else(|e| {
+            apply_ratbag_dpi(&updated.name, target_dpi).map_err(|_| e)
+        });
+        match res {
             Ok(msg) => ActionResult {
                 ok: true,
                 message: msg,
@@ -351,7 +357,10 @@ fn set_polling_rate(device_id: String, polling_rate: u16, state: State<SharedSta
             },
         }
     } else if let Some(pid) = parse_razer_pid(&device_id) {
-        match apply_razer_polling_rate(pid, polling_rate).or_else(|_| apply_ratbag_rate(&updated.name, polling_rate)) {
+        let res = apply_razer_polling_rate(pid, polling_rate).or_else(|e| {
+            apply_ratbag_rate(&updated.name, polling_rate).map_err(|_| e)
+        });
+        match res {
             Ok(msg) => ActionResult {
                 ok: true,
                 message: msg,
@@ -366,7 +375,10 @@ fn set_polling_rate(device_id: String, polling_rate: u16, state: State<SharedSta
             },
         }
     } else if let Some(pid) = parse_steelseries_pid(&device_id) {
-        match apply_steelseries_polling_rate(pid, polling_rate).or_else(|_| apply_ratbag_rate(&updated.name, polling_rate)) {
+        let res = apply_steelseries_polling_rate(pid, polling_rate).or_else(|e| {
+            apply_ratbag_rate(&updated.name, polling_rate).map_err(|_| e)
+        });
+        match res {
             Ok(msg) => ActionResult {
                 ok: true,
                 message: msg,
@@ -572,7 +584,10 @@ fn set_rgb_config(
             },
         }
     } else if let Some(pid) = parse_razer_pid(&device_id) {
-        match apply_razer_rgb(pid, enabled, &color).or_else(|_| apply_ratbag_led(&updated.name, enabled, &color)) {
+        let res = apply_razer_rgb(pid, enabled, &color).or_else(|e| {
+            apply_ratbag_led(&updated.name, enabled, &color).map_err(|_| e)
+        });
+        match res {
             Ok(msg) => ActionResult {
                 ok: true,
                 message: msg,
@@ -587,7 +602,10 @@ fn set_rgb_config(
             },
         }
     } else if let Some(pid) = parse_steelseries_pid(&device_id) {
-        match apply_steelseries_rgb(pid, enabled, &color).or_else(|_| apply_ratbag_led(&updated.name, enabled, &color)) {
+        let res = apply_steelseries_rgb(pid, enabled, &color).or_else(|e| {
+            apply_ratbag_led(&updated.name, enabled, &color).map_err(|_| e)
+        });
+        match res {
             Ok(msg) => ActionResult {
                 ok: true,
                 message: msg,
@@ -807,8 +825,12 @@ fn get_app_settings(state: State<SharedState>) -> AppSettings {
 #[tauri::command]
 fn set_app_settings(
     mut settings: AppSettings,
+    window: tauri::WebviewWindow,
     state: State<SharedState>,
 ) -> Result<AppSettings, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
     if validate_openrgb_target(&settings.openrgb_host, settings.openrgb_port).is_err() {
         settings.openrgb_host = "127.0.0.1".into();
         settings.openrgb_port = 6742;
@@ -840,26 +862,50 @@ fn delete_profile(profile_id: String, state: State<SharedState>) -> Result<(Stri
 }
 
 #[tauri::command]
-fn export_store_json(state: State<SharedState>) -> Result<String, String> {
-    let store = state.lock_store();
-    serde_json::to_string_pretty(&*store).map_err(|e| format!("Export failed: {}", e))
+fn export_store_json(
+    window: tauri::WebviewWindow,
+    state: State<SharedState>,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
+    // Strip local-only secret Gist ID so exported profiles never leak unlisted cloud URLs
+    let mut portable = state.lock_store().clone();
+    portable.gist_id = None;
+    serde_json::to_string_pretty(&portable).map_err(|e| format!("Export failed: {}", e))
 }
 
 #[tauri::command]
-fn import_store_json(raw_json: String, state: State<SharedState>) -> Result<String, String> {
+fn import_store_json(
+    raw_json: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<SharedState>,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
     if raw_json.len() > MAX_IMPORT_BYTES {
         return Err("Config file exceeds 512 KB limit".into());
     }
     let mut parsed: AppStore =
         serde_json::from_str(&raw_json).map_err(|e| format!("Invalid Tactile JSON: {}", e))?;
     parsed.sanitize();
-    if validate_openrgb_target(&parsed.settings.openrgb_host, parsed.settings.openrgb_port).is_err() {
-        parsed.settings.openrgb_host = "127.0.0.1".into();
-        parsed.settings.openrgb_port = 6742;
+    let show_tray = {
+        let mut store = state.lock_store();
+        // Preserve local host-security settings on untrusted JSON import
+        parsed.gist_id = store.gist_id.clone();
+        parsed.settings.launch_at_login = store.settings.launch_at_login;
+        parsed.settings.auto_install_updates = store.settings.auto_install_updates;
+        parsed.settings.openrgb_host = store.settings.openrgb_host.clone();
+        parsed.settings.openrgb_port = store.settings.openrgb_port;
+        *store = parsed;
+        save_store(&store)?;
+        store.tray.show_tray_icon
+    };
+    if let Some(tray) = app.tray_by_id("tactile-tray") {
+        let _ = tray.set_visible(show_tray);
     }
-    let mut store = state.lock_store();
-    *store = parsed;
-    save_store(&store)?;
     Ok("Imported configuration successfully".into())
 }
 
@@ -1036,13 +1082,19 @@ fn get_cloud_gist_id(state: State<SharedState>) -> Option<String> {
 fn push_cloud_gist(
     token: String,
     gist_id: Option<String>,
+    window: tauri::WebviewWindow,
     state: State<SharedState>,
 ) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
     let (payload, existing_gid) = {
-        let store = state.lock_store();
-        let json = serde_json::to_string_pretty(&*store)
+        let mut portable = state.lock_store().clone();
+        let gid = gist_id.or_else(|| portable.gist_id.clone());
+        portable.gist_id = None;
+        let json = serde_json::to_string_pretty(&portable)
             .map_err(|e| format!("Failed serializing config: {}", e))?;
-        (json, gist_id.or_else(|| store.gist_id.clone()))
+        (json, gid)
     };
     let saved_id = push_to_gist(&token, existing_gid.as_deref(), &payload)?;
     {
@@ -1057,20 +1109,32 @@ fn push_cloud_gist(
 fn pull_cloud_gist(
     token: String,
     gist_id: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
     state: State<SharedState>,
 ) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
     let raw = pull_from_gist(&token, &gist_id)?;
     let mut parsed: AppStore =
         serde_json::from_str(&raw).map_err(|e| format!("Invalid remote Tactile JSON: {}", e))?;
     parsed.gist_id = Some(gist_id.trim().to_string());
     parsed.sanitize();
-    if validate_openrgb_target(&parsed.settings.openrgb_host, parsed.settings.openrgb_port).is_err() {
-        parsed.settings.openrgb_host = "127.0.0.1".into();
-        parsed.settings.openrgb_port = 6742;
+    let show_tray = {
+        let mut store = state.lock_store();
+        // Preserve local security-sensitive settings when pulling remote Gist
+        parsed.settings.launch_at_login = store.settings.launch_at_login;
+        parsed.settings.auto_install_updates = store.settings.auto_install_updates;
+        parsed.settings.openrgb_host = store.settings.openrgb_host.clone();
+        parsed.settings.openrgb_port = store.settings.openrgb_port;
+        *store = parsed;
+        save_store(&store)?;
+        store.tray.show_tray_icon
+    };
+    if let Some(tray) = app.tray_by_id("tactile-tray") {
+        let _ = tray.set_visible(show_tray);
     }
-    let mut store = state.lock_store();
-    *store = parsed;
-    save_store(&store)?;
     Ok("Pulled configuration from GitHub Gist".into())
 }
 
@@ -1080,7 +1144,10 @@ fn check_updates() -> UpdateInfo {
 }
 
 #[tauri::command]
-fn open_release_url(url: String) -> Result<(), String> {
+fn open_release_url(url: String, window: tauri::WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
     open_tactile_url(&url)
 }
 
@@ -1088,8 +1155,12 @@ fn open_release_url(url: String) -> Result<(), String> {
 async fn install_update(
     url: String,
     asset_name: String,
+    window: tauri::WebviewWindow,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window caller".into());
+    }
     tauri::async_runtime::spawn_blocking(move || download_and_install_update(&app, &url, &asset_name))
         .await
         .map_err(|e| format!("Update worker error: {}", e))?
@@ -1150,7 +1221,11 @@ pub fn run() {
             .build()?;
 
             let icon = Image::from_bytes(include_bytes!("../icons/icon.png"))
-                .unwrap_or_else(|_| app.default_window_icon().unwrap().clone());
+                .or_else(|_| {
+                    app.default_window_icon()
+                        .cloned()
+                        .ok_or_else(|| tauri::Error::AssetNotFound("tray icon".into()))
+                })?;
 
             let tray = TrayIconBuilder::with_id("tactile-tray")
                 .icon(icon)
@@ -1243,6 +1318,11 @@ pub fn run() {
                 let mut last_proc = String::new();
                 loop {
                     std::thread::sleep(Duration::from_millis(2500));
+                    let st = watch_handle.state::<SharedState>();
+                    if !st.lock_store().settings.auto_switch_profiles {
+                        last_proc.clear();
+                        continue;
+                    }
                     let Some(proc_name) = window_watcher::get_active_process_name() else {
                         continue;
                     };
@@ -1251,29 +1331,24 @@ pub fn run() {
                     }
                     last_proc = proc_name.clone();
 
-                    let st = watch_handle.state::<SharedState>();
                     let matched_profile = {
                         let store = st.lock_store();
-                        if !store.settings.auto_switch_profiles {
-                            None
-                        } else {
-                            store
-                                .profiles
-                                .iter()
-                                .find(|p| {
-                                    p.app_match
-                                        .as_deref()
-                                        .map(|m| {
-                                            let target = m.trim().to_lowercase();
-                                            !target.is_empty()
-                                                && (proc_name == target
-                                                    || proc_name.contains(&target))
-                                        })
-                                        .unwrap_or(false)
-                                })
-                                .filter(|p| p.id != store.active_profile_id)
-                                .cloned()
-                        }
+                        store
+                            .profiles
+                            .iter()
+                            .find(|p| {
+                                p.app_match
+                                    .as_deref()
+                                    .map(|m| {
+                                        let target = m.trim().to_lowercase();
+                                        !target.is_empty()
+                                            && (proc_name == target
+                                                || proc_name.contains(&target))
+                                    })
+                                    .unwrap_or(false)
+                            })
+                            .filter(|p| p.id != store.active_profile_id)
+                            .cloned()
                     };
 
                     if let Some(prof) = matched_profile {
@@ -1286,6 +1361,13 @@ pub fn run() {
                                     cfg.active_stage = 0;
                                 }
                                 cfg.polling_rate = prof.polling_rate;
+                                if prof.disable_dpi_buttons {
+                                    for btn in &mut cfg.buttons {
+                                        if btn.id == 5 || btn.id == 6 || btn.id == 7 {
+                                            btn.action = "disabled".into();
+                                        }
+                                    }
+                                }
                             }
                             let _ = save_store(&store);
                             (store.device_configs.clone(), store.device_overrides.clone())
@@ -1296,6 +1378,16 @@ pub fn run() {
                                     let _ = apply_hidpp_dpi(pid, dpi);
                                 }
                                 let _ = apply_hidpp_polling_rate(pid, prof.polling_rate);
+                            } else if let Some(pid) = parse_razer_pid(&dev.id) {
+                                if let Some(dpi) = prof.locked_dpi {
+                                    let _ = apply_razer_dpi(pid, dpi);
+                                }
+                                let _ = apply_razer_polling_rate(pid, prof.polling_rate);
+                            } else if let Some(pid) = parse_steelseries_pid(&dev.id) {
+                                if let Some(dpi) = prof.locked_dpi {
+                                    let _ = apply_steelseries_dpi(pid, dpi);
+                                }
+                                let _ = apply_steelseries_polling_rate(pid, prof.polling_rate);
                             } else if dev.kind == "mouse" {
                                 if let Some(dpi) = prof.locked_dpi {
                                     let _ = apply_ratbag_dpi(&dev.name, dpi);
@@ -1327,6 +1419,8 @@ pub fn run() {
                 if tray.close_to_tray && tray.show_tray_icon {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    window.app_handle().exit(0);
                 }
             }
         })
@@ -1370,4 +1464,76 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running Tactile");
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_hex_rgb() {
+        assert_eq!(parse_hex_rgb("#E61919"), Ok((0xE6, 0x19, 0x19)));
+        assert_eq!(parse_hex_rgb("00b8fc"), Ok((0x00, 0xB8, 0xFC)));
+        assert!(parse_hex_rgb("#FFF").is_err());
+        assert!(parse_hex_rgb("not-hex").is_err());
+    }
+
+    #[test]
+    fn test_known_usb_devices() {
+        assert_eq!(
+            hid_backend::known_usb_device(0x1B1C, 0x0A50).map(|t| t.0),
+            Some("Corsair Void Elite Wireless")
+        );
+        assert_eq!(
+            hid_backend::known_usb_device(0x0C45, 0x8006).map(|t| t.0),
+            Some("Tecware Phantom Low Profile")
+        );
+        assert_eq!(
+            hid_backend::known_usb_device(0x054C, 0x0CE6).map(|t| t.2),
+            Some("gamepad")
+        );
+    }
+
+    #[test]
+    fn test_openrgb_ssrf_and_dns_guard() {
+        assert!(validate_openrgb_target("127.0.0.1", 6742).is_ok());
+        assert!(validate_openrgb_target("localhost", 6742).is_ok());
+        assert!(validate_openrgb_target("192.168.1.50", 6742).is_ok());
+        assert!(validate_openrgb_target("8.8.8.8", 6742).is_err());
+        assert!(validate_openrgb_target("evil.example.com", 6742).is_err());
+        assert!(validate_openrgb_target("127.0.0.1", 80).is_err());
+    }
+
+    #[test]
+    fn test_store_sanitize_bounds_and_tray_lockout() {
+        let mut store = AppStore::default();
+        store.tray.show_tray_icon = false;
+        store.tray.close_to_tray = true;
+        store.tray.start_minimized = true;
+        for i in 0..80 {
+            store.device_overrides.insert(
+                format!("dev-{}", i),
+                DeviceOverride {
+                    custom_name: Some("X".repeat(120)),
+                    custom_kind: Some("invalid-kind".into()),
+                    hidden: false,
+                },
+            );
+        }
+        store.sanitize();
+        assert!(!store.tray.close_to_tray);
+        assert!(!store.tray.start_minimized);
+        assert!(store.device_overrides.len() <= 64);
+        for ov in store.device_overrides.values() {
+            assert!(ov.custom_name.as_deref().unwrap_or("").len() <= 64);
+            assert!(ov.custom_kind.is_none());
+        }
+    }
+
+    #[test]
+    fn test_updater_url_traversal_blocked() {
+        assert!(open_tactile_url("https://github.com/aboveproof/Tactile/../../evil/repo").is_err());
+        assert!(open_tactile_url("https://github.com/aboveproof/Tactile/%2e%2e/evil").is_err());
+        assert!(open_tactile_url("https://evil.example.com/Tactile").is_err());
+    }
 }

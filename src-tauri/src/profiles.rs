@@ -252,7 +252,20 @@ impl AppStore {
             }
         }
         self.headset_configs.retain(|k, _| k.len() <= 64);
+        if self.headset_configs.len() > 64 {
+            let keep: Vec<String> = self.headset_configs.keys().take(64).cloned().collect();
+            self.headset_configs.retain(|k, _| keep.contains(k));
+        }
         self.device_overrides.retain(|k, _| k.len() <= 64);
+        if self.device_overrides.len() > 64 {
+            let keep: Vec<String> = self.device_overrides.keys().take(64).cloned().collect();
+            self.device_overrides.retain(|k, _| keep.contains(k));
+        }
+        self.device_configs.retain(|k, _| k.len() <= 64);
+        if self.device_configs.len() > 64 {
+            let keep: Vec<String> = self.device_configs.keys().take(64).cloned().collect();
+            self.device_configs.retain(|k, _| keep.contains(k));
+        }
         for ov in self.device_overrides.values_mut() {
             if let Some(ref mut n) = ov.custom_name {
                 let trimmed: String = n.trim().chars().take(64).collect();
@@ -300,6 +313,14 @@ impl AppStore {
             }
             cfg.onboard_slot = cfg.onboard_slot.clamp(1, 5);
             cfg.rgb_brightness = cfg.rgb_brightness.min(100);
+            cfg.name = cfg.name.trim().chars().take(64).collect();
+            cfg.buttons.truncate(32);
+            if !matches!(cfg.rgb_mode.as_str(), "fixed" | "breathing" | "cycle" | "off") {
+                cfg.rgb_mode = "fixed".into();
+            }
+            if crate::hid_backend::parse_hex_rgb(&cfg.rgb_color).is_err() {
+                cfg.rgb_color = "#FFFFFF".into();
+            }
         }
         // Prevent tray lockout: if tray icon is disabled, never hide window to tray
         if !self.tray.show_tray_icon {
@@ -344,10 +365,20 @@ pub fn save_store(store: &AppStore) -> Result<(), String> {
     let path = store_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("Failed creating config dir: {}", e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(parent, fs::Permissions::from_mode(0o700));
+        }
     }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| format!("Failed serializing store: {}", e))?;
     let tmp_path = path.with_extension("json.tmp");
     fs::write(&tmp_path, json).map_err(|e| format!("Failed writing temp store: {}", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+    }
     fs::rename(&tmp_path, &path).map_err(|e| format!("Failed committing store: {}", e))
 }

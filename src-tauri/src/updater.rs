@@ -141,14 +141,24 @@ pub fn check_for_updates() -> UpdateInfo {
     }
 }
 
+fn validate_tactile_url(url: &str) -> Result<(), String> {
+    if !url.starts_with(ALLOWED_RELEASE_PREFIX) {
+        return Err("Refused non-Tactile URL".into());
+    }
+    let lower = url.to_lowercase();
+    if url.contains("..")
+        || lower.contains("%2e")
+        || url.contains('\\')
+        || url.chars().any(|c| c.is_control() || c == '"' || c == '\'' || c == ' ')
+    {
+        return Err("Invalid or unsafe characters in URL".into());
+    }
+    Ok(())
+}
+
 /// Safely open an allowlisted Tactile GitHub URL in the user's default browser.
 pub fn open_tactile_url(url: &str) -> Result<(), String> {
-    if !url.starts_with(ALLOWED_RELEASE_PREFIX) {
-        return Err("Refused to open non-Tactile URL".into());
-    }
-    if url.chars().any(|c| c.is_control() || c == '"' || c == '\'' || c == ' ') {
-        return Err("Invalid characters in URL".into());
-    }
+    validate_tactile_url(url)?;
 
     #[cfg(target_os = "windows")]
     {
@@ -188,14 +198,12 @@ pub fn download_and_install_update(
     url: &str,
     asset_name: &str,
 ) -> Result<String, String> {
-    if !url.starts_with(ALLOWED_RELEASE_PREFIX) {
-        return Err("Refused to download update from untrusted host".into());
-    }
-    if url.chars().any(|c| c.is_control() || c == '"' || c == '\'' || c == ' ') {
-        return Err("Invalid characters in update URL".into());
+    validate_tactile_url(url)?;
+    if !url.starts_with("https://github.com/aboveproof/Tactile/releases/download/") {
+        return Err("Update URL must point to an official Tactile release asset".into());
     }
 
-    // Sanitize filename to prevent path traversal
+    // Sanitize filename and enforce OS-specific extension allowlist
     let clean_name: String = asset_name
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -204,12 +212,36 @@ pub fn download_and_install_update(
     if clean_name.is_empty() || clean_name.contains("..") {
         return Err("Invalid installer filename".into());
     }
+    let lower_name = clean_name.to_lowercase();
+    #[cfg(target_os = "windows")]
+    let ext_ok = lower_name.ends_with(".exe") || lower_name.ends_with(".msi");
+    #[cfg(target_os = "linux")]
+    let ext_ok = lower_name.ends_with(".appimage")
+        || lower_name.ends_with(".deb")
+        || lower_name.ends_with(".rpm");
+    #[cfg(target_os = "macos")]
+    let ext_ok = lower_name.ends_with(".dmg");
+    #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+    let ext_ok = false;
+    if !ext_ok {
+        return Err(format!("Disallowed installer extension: {}", clean_name));
+    }
 
-    let update_dir = std::env::temp_dir().join("tactile-updates");
+    // Use user-private cache directory (never world-writable /tmp)
+    let base_cache = dirs::cache_dir().unwrap_or_else(|| {
+        dirs::config_dir().unwrap_or_else(std::env::temp_dir)
+    });
+    let update_dir = base_cache.join("tactile").join("updates");
     std::fs::create_dir_all(&update_dir)
-        .map_err(|e| format!("Could not create temp update folder: {}", e))?;
+        .map_err(|e| format!("Could not create private update folder: {}", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&update_dir, std::fs::Permissions::from_mode(0o700));
+    }
     let dest_path = update_dir.join(&clean_name);
     let tmp_path = update_dir.join(format!("{}.part", clean_name));
+    let _ = std::fs::remove_file(&tmp_path);
 
     let _ = app.emit(
         "update-download-progress",
@@ -309,54 +341,33 @@ pub fn download_and_install_update(
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let lower = clean_name.to_lowercase();
         let current_exe = std::env::current_exe()
             .ok()
             .map(|p| p.to_string_lossy().to_string())
-            .filter(|s| !s.chars().any(|c| c.is_control() || c == '"'));
+            .unwrap_or_default();
         let dest_str = dest_path.to_string_lossy().to_string();
-        if dest_str.chars().any(|c| c.is_control() || c == '"') {
-            return Err("Invalid characters in temp installer path".into());
-        }
 
         let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let cmd_exe = std::path::PathBuf::from(&system_root)
+        let ps = std::path::PathBuf::from(&system_root)
             .join("System32")
-            .join("cmd.exe");
+            .join("WindowsPowerShell")
+            .join("v1.0")
+            .join("powershell.exe");
 
-        let relaunch = current_exe
-            .map(|exe| format!(" && start \"\" \"{}\"", exe))
-            .unwrap_or_default();
-
-        if lower.ends_with(".exe") {
-            // Wait ~1s for Tactile to exit, run NSIS installer silently (/S), then relaunch Tactile
-            let script = format!(
-                "ping -n 2 127.0.0.1 >nul && \"{}\" /S{}",
-                dest_str, relaunch
-            );
-            std::process::Command::new(&cmd_exe)
-                .args(["/C", &script])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| format!("Failed to launch silent Windows setup: {}", e))?;
-        } else if lower.ends_with(".msi") {
-            let msiexec = std::path::PathBuf::from(&system_root)
-                .join("System32")
-                .join("msiexec.exe");
-            let script = format!(
-                "ping -n 2 127.0.0.1 >nul && \"{}\" /i \"{}\" /passive /norestart{}",
-                msiexec.to_string_lossy(),
-                dest_str,
-                relaunch
-            );
-            std::process::Command::new(&cmd_exe)
-                .args(["/C", &script])
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn()
-                .map_err(|e| format!("Failed to launch MSI installer: {}", e))?;
+        // Pass paths strictly via environment variables (zero shell quoting / metacharacter injection)
+        let ps_cmd = if lower_name.ends_with(".exe") {
+            "Start-Sleep -Seconds 1; Start-Process -Wait -FilePath $env:TACTILE_INSTALLER -ArgumentList '/S'; if ($env:TACTILE_RELAUNCH -and (Test-Path $env:TACTILE_RELAUNCH)) { Start-Process -FilePath $env:TACTILE_RELAUNCH }"
         } else {
-            return Err(format!("Unsupported Windows installer format: {}", clean_name));
-        }
+            "Start-Sleep -Seconds 1; Start-Process -Wait -FilePath msiexec.exe -ArgumentList @('/i', $env:TACTILE_INSTALLER, '/passive', '/norestart'); if ($env:TACTILE_RELAUNCH -and (Test-Path $env:TACTILE_RELAUNCH)) { Start-Process -FilePath $env:TACTILE_RELAUNCH }"
+        };
+
+        std::process::Command::new(&ps)
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_cmd])
+            .env("TACTILE_INSTALLER", &dest_str)
+            .env("TACTILE_RELAUNCH", &current_exe)
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed to launch Windows updater helper: {}", e))?;
 
         let handle = app.clone();
         std::thread::spawn(move || {
@@ -376,13 +387,25 @@ pub fn download_and_install_update(
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::PermissionsExt;
-        if clean_name.to_lowercase().ends_with(".appimage") {
+        if lower_name.ends_with(".appimage") {
             let _ = std::fs::set_permissions(&dest_path, std::fs::Permissions::from_mode(0o755));
+            // Atomic replacement via sibling .new + rename avoids ETXTBSY on running AppImage
             let launch_target = if let Ok(current_appimage) = std::env::var("APPIMAGE") {
                 let target = std::path::PathBuf::from(&current_appimage);
-                if std::fs::copy(&dest_path, &target).is_ok() {
-                    let _ = std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755));
-                    target
+                let is_regular = target.metadata().map(|m| m.is_file()).unwrap_or(false);
+                if is_regular {
+                    let staged = target.with_extension("AppImage.new");
+                    if std::fs::copy(&dest_path, &staged).is_ok() {
+                        let _ = std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755));
+                        if std::fs::rename(&staged, &target).is_ok() {
+                            target
+                        } else {
+                            let _ = std::fs::remove_file(&staged);
+                            dest_path.clone()
+                        }
+                    } else {
+                        dest_path.clone()
+                    }
                 } else {
                     dest_path.clone()
                 }

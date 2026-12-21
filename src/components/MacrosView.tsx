@@ -46,6 +46,7 @@ export const MacrosView: React.FC<MacrosViewProps> = ({
     const onDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       e.preventDefault();
+      e.stopPropagation();
       const now = performance.now();
       const delay = Math.min(10000, Math.round(now - lastEventTime.current));
       lastEventTime.current = now;
@@ -58,6 +59,7 @@ export const MacrosView: React.FC<MacrosViewProps> = ({
 
     const onUp = (e: KeyboardEvent) => {
       e.preventDefault();
+      e.stopPropagation();
       const now = performance.now();
       const delay = Math.min(10000, Math.round(now - lastEventTime.current));
       lastEventTime.current = now;

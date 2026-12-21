@@ -1,7 +1,7 @@
 use crate::hid_backend::parse_hex_rgb;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream};
 use std::time::Duration;
 
 const OPENRGB_MAGIC: &[u8; 4] = b"ORGB";
@@ -52,23 +52,23 @@ fn is_allowed_openrgb_ip(ip: IpAddr) -> bool {
 
 pub fn validate_openrgb_target(host: &str, port: u16) -> Result<SocketAddr, String> {
     let trimmed = host.trim();
-    if trimmed.is_empty() || trimmed.len() > 128 {
+    if trimmed.is_empty() || trimmed.len() > 64 {
         return Err("Invalid OpenRGB host".into());
     }
     if port < 1024 {
         return Err("OpenRGB port must be >= 1024".into());
     }
-    let endpoint = format!("{}:{}", trimmed, port);
-    let mut addrs = endpoint
-        .to_socket_addrs()
-        .map_err(|_| format!("Could not resolve OpenRGB host '{}'", trimmed))?;
-    let addr = addrs
-        .next()
-        .ok_or_else(|| format!("No address resolved for '{}'", trimmed))?;
-    if !is_allowed_openrgb_ip(addr.ip()) {
+    let ip: IpAddr = if trimmed.eq_ignore_ascii_case("localhost") {
+        IpAddr::V4(Ipv4Addr::LOCALHOST)
+    } else {
+        trimmed
+            .parse::<IpAddr>()
+            .map_err(|_| "OpenRGB host must be localhost or an IP address (e.g. 127.0.0.1)".to_string())?
+    };
+    if !is_allowed_openrgb_ip(ip) {
         return Err("OpenRGB host must be localhost or a private LAN IP".into());
     }
-    Ok(addr)
+    Ok(SocketAddr::new(ip, port))
 }
 
 fn write_packet(stream: &mut TcpStream, dev_idx: u32, pkt_id: u32, payload: &[u8]) -> Result<(), String> {

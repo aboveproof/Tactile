@@ -66,6 +66,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, commands, 
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
+                e.stopPropagation();
                 onClose();
               } else if (e.key === "ArrowDown") {
                 e.preventDefault();

@@ -93,6 +93,9 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ device, onBack, noti
   useEffect(() => {
     const onDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") return;
+      if (e.key === "Tab" || e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+      }
       setLastKey(e.code);
       setPressed((prev) => {
         const next = new Set(prev);
@@ -113,11 +116,14 @@ export const KeyboardView: React.FC<KeyboardViewProps> = ({ device, onBack, noti
         return next;
       });
     };
+    const onBlur = () => setPressed(new Set());
     window.addEventListener("keydown", onDown);
     window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onDown);
       window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 

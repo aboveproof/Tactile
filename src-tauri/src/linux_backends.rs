@@ -191,22 +191,31 @@ fn find_ratbag_device_id(device_name: &str) -> Option<String> {
     }
     let needle = device_name.to_lowercase();
     let text = String::from_utf8_lossy(&out.stdout);
-    let mut first_id = None;
+    let mut single_id = None;
+    let mut count = 0usize;
     for line in text.lines() {
         let mut parts = line.splitn(2, ':');
         let id = parts.next()?.trim().to_string();
         let label = parts.next().unwrap_or("").trim().to_lowercase();
-        if id.is_empty() {
+        if id.is_empty()
+            || id.starts_with('-')
+            || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+        {
             continue;
         }
-        if first_id.is_none() {
-            first_id = Some(id.clone());
+        count += 1;
+        if count == 1 {
+            single_id = Some(id.clone());
         }
-        if !needle.is_empty() && (label.contains(&needle) || needle.contains(&label)) {
+        if !needle.is_empty() && !label.is_empty() && (label.contains(&needle) || needle.contains(&label)) {
             return Some(id);
         }
     }
-    first_id
+    if count == 1 && needle.is_empty() {
+        single_id
+    } else {
+        None
+    }
 }
 
 /// Apply live DPI on Linux via libratbag/ratbagctl for non-Logitech brands (Razer, SteelSeries, Glorious, Corsair, ASUS, Roccat).

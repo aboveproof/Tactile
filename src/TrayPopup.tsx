@@ -33,20 +33,22 @@ export const TrayPopup: React.FC = () => {
     void load();
     let cancelled = false;
     let unlisten: (() => void) | undefined;
-    listen("tray-opened", () => {
-      void load();
-      setFeedback(null);
-    }).then((fn) => {
-      if (cancelled) fn();
-      else unlisten = fn;
-    });
+    if ("__TAURI_INTERNALS__" in window) {
+      listen("tray-opened", () => {
+        void load();
+        setFeedback(null);
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlisten = fn;
+      });
+    }
     return () => {
       cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
 
-  const primary = devices[0] ?? null;
+  const primary = devices.find((d) => d.kind === "mouse") ?? devices[0] ?? null;
 
   const quickLock800 = async () => {
     if (!primary) return;

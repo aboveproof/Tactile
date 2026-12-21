@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use std::io::Read;
 use std::time::Duration;
 
 const GIST_API_BASE: &str = "https://api.github.com/gists";
@@ -97,8 +98,13 @@ pub fn pull_from_gist(token: &str, gist_id: &str) -> Result<String, String> {
         .call()
         .map_err(|e| format!("GitHub Gist pull failed: {}", e))?;
 
-    let parsed: Value = resp
-        .into_json()
+    let mut raw_body = Vec::new();
+    resp.into_reader()
+        .take((MAX_GIST_BYTES as u64) + 65536)
+        .read_to_end(&mut raw_body)
+        .map_err(|e| format!("Failed reading GitHub Gist body: {}", e))?;
+
+    let parsed: Value = serde_json::from_slice(&raw_body)
         .map_err(|e| format!("Invalid GitHub Gist JSON: {}", e))?;
 
     let content = parsed

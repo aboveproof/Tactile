@@ -217,8 +217,9 @@ pub fn enumerate_hid_devices(
                 continue;
             }
             let prod_raw = info.product_string().unwrap_or("").trim().to_string();
+            let known_other = known_usb_device(vid, pid);
             // Filter generic/virtual/motherboard/chassis sub-interfaces BEFORE marking (vid, pid) as seen
-            if vid != LOGITECH_VID {
+            if vid != LOGITECH_VID && known_other.is_none() {
                 let low = prod_raw.to_lowercase();
                 let is_internal_controller = low.contains("ite device")
                     || low.contains("aura led")
@@ -248,7 +249,6 @@ pub fn enumerate_hid_devices(
             }
             seen_keys.push((vid, pid));
 
-            let known_other = known_usb_device(vid, pid);
             let vendor_name = known_other
                 .map(|(_, v, _, _)| v)
                 .or(known_vendor)
@@ -698,6 +698,9 @@ pub fn apply_hidpp_button_remap(pid: u16, cid: u16, action: &str) -> Result<Stri
 
     // Function 3 = setCidReporting(cidHi, cidLo, flags, remapHi, remapLo)
     // Setting divert=1 (bit 0) + dvalid=1 (bit 1) = 0x03 diverts the button so it does nothing in hardware
+    if action.starts_with("macro:") {
+        return Err("Macros run in software host mode; saved to profile".into());
+    }
     let flags: u8 = if action == "disabled" { 0x03 } else { 0x02 };
     let (remap_hi, remap_lo) = match action {
         "left_click" => (0x00, 0x50),
@@ -705,6 +708,12 @@ pub fn apply_hidpp_button_remap(pid: u16, cid: u16, action: &str) -> Result<Stri
         "middle_click" => (0x00, 0x52),
         "back" => (0x00, 0x53),
         "forward" => (0x00, 0x56),
+        "dpi_up" => (0x00, 0x5D),
+        "dpi_down" => (0x00, 0x5B),
+        "dpi_shift" => (0x00, 0xD0),
+        "profile_cycle" => (0x00, 0x5E),
+        "scroll_left" => (0x00, 0x5A),
+        "scroll_right" => (0x00, 0x5C),
         _ => (0x00, 0x00),
     };
     hidpp_request(

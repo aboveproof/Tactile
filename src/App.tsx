@@ -92,6 +92,7 @@ const ACTION_OPTIONS: { value: string; label: string }[] = [
 
 const POLLING_RATES = [125, 250, 500, 1000];
 const HARDWARE_SWATCHES = ["#FFFFFF", "#E61919", "#F59E0B", "#10B981", "#3B82F6", "#0B0B0C"];
+const APP_VERSION = "0.2.0";
 
 export default function App() {
   const [nav, setNav] = useState<NavTab>("devices");
@@ -136,7 +137,7 @@ export default function App() {
   const [newProfileName, setNewProfileName] = useState("");
   const [newProfileApp, setNewProfileApp] = useState("");
   const openReqRef = useRef(0);
-  const rgbTimerRef = useRef<number | null>(null);
+  const rgbTimersRef = useRef<Map<string, number>>(new Map());
 
   const notify = (msg: string) => {
     setStatusLine(msg.toUpperCase());
@@ -237,26 +238,30 @@ export default function App() {
   };
 
   const updateTraySetting = async (patch: Partial<TraySettings>) => {
-    setTrayState((prev) => {
-      const next = { ...prev, ...patch };
-      void setTraySettings(next).then((saved) => setTrayState(saved));
-      return next;
-    });
-    notify("Tray settings updated");
+    const next = { ...traySettings, ...patch };
+    setTrayState(next);
+    try {
+      const saved = await setTraySettings(next);
+      setTrayState(saved);
+      notify("Tray settings updated");
+    } catch (err) {
+      notify(`Tray settings failed: ${String(err)}`);
+    }
   };
 
   const updateAppSetting = async (patch: Partial<AppSettings>) => {
-    setAppState((prev) => {
-      const next = { ...prev, ...patch };
-      void setAppSettings(next).then(async (saved) => {
-        setAppState(saved);
-        if (patch.openrgb_host !== undefined || patch.openrgb_port !== undefined) {
-          await refreshAll();
-        }
-      });
-      return next;
-    });
-    notify("Settings saved");
+    const next = { ...appSettings, ...patch };
+    setAppState(next);
+    try {
+      const saved = await setAppSettings(next);
+      setAppState(saved);
+      notify("Settings saved");
+      if (patch.openrgb_host !== undefined || patch.openrgb_port !== undefined) {
+        await refreshAll();
+      }
+    } catch (err) {
+      notify(`Settings save failed: ${String(err)}`);
+    }
   };
 
   const handleExportConfig = async () => {
@@ -373,8 +378,33 @@ export default function App() {
         void handleCheckUpdates(true, settings.auto_install_updates);
       }
     });
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target;
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return;
+      e.preventDefault();
+    };
     const onGlobalKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      const inField = e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement;
+      const key = e.key.toLowerCase();
+
+      // Block browser reload / inspect / print / find / view-source shortcuts
+      if (
+        e.key === "F5" ||
+        e.key === "F12" ||
+        ((e.ctrlKey || e.metaKey) && ["r", "p", "f", "u", "s"].includes(key)) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ["i", "j", "c", "r"].includes(key))
+      ) {
+        e.preventDefault();
+        return;
+      }
+
+      // Block copy / select-all outside text inputs
+      if (!inField && (e.ctrlKey || e.metaKey) && ["a", "c"].includes(key)) {
+        e.preventDefault();
+        return;
+      }
+
+      if (inField) return;
       if (e.ctrlKey || e.metaKey) {
         const map: Record<string, NavTab> = {
           "1": "devices",
@@ -389,18 +419,17 @@ export default function App() {
           e.preventDefault();
           setNav(map[e.key]);
           if (map[e.key] !== "devices") setSelectedDevice(null);
-        } else if (e.key.toLowerCase() === "k") {
+        } else if (key === "k") {
           e.preventDefault();
           setPaletteOpen((open) => !open);
-        } else if (e.key.toLowerCase() === "r") {
-          e.preventDefault();
-          void refreshAll();
-          notify("Hardware rescanned");
         }
-      } else if (e.key === "Escape") {
-        setSelectedDevice(null);
+      } else if (e.key === "Escape" && !e.defaultPrevented) {
+        if (paletteOpen) setPaletteOpen(false);
+        else if (editingDevice) setEditingDevice(null);
+        else setSelectedDevice(null);
       }
     };
+    window.addEventListener("contextmenu", onContextMenu);
     window.addEventListener("keydown", onGlobalKey);
     const onRejection = (e: PromiseRejectionEvent) => {
       e.preventDefault();
@@ -440,22 +469,30 @@ export default function App() {
     }
     return () => {
       cancelled = true;
+      window.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("keydown", onGlobalKey);
       window.removeEventListener("unhandledrejection", onRejection);
       if (unlisten) unlisten();
       if (unlistenProfile) unlistenProfile();
       if (unlistenUpdate) unlistenUpdate();
+      rgbTimersRef.current.forEach((t) => window.clearTimeout(t));
+      rgbTimersRef.current.clear();
     };
   }, []);
 
   const openDevice = async (dev: DeviceSummary) => {
     const reqId = ++openReqRef.current;
+    setConfig(null);
     setSelectedDevice(dev);
-    const cfg = await getDeviceConfig(dev.id, dev.name);
-    if (openReqRef.current !== reqId) return;
-    setConfig(cfg);
-    setSelectedButtonId(7);
-    notify(`${dev.name} loaded`);
+    try {
+      const cfg = await getDeviceConfig(dev.id, dev.name);
+      if (openReqRef.current !== reqId) return;
+      setConfig(cfg);
+      setSelectedButtonId(7);
+      notify(`${dev.name} loaded`);
+    } catch (err) {
+      notify(`Failed loading ${dev.name}: ${String(err)}`);
+    }
   };
 
   const handleLock800Dpi = async () => {
@@ -544,18 +581,30 @@ export default function App() {
     color: string,
     brightness: number
   ) => {
-    if (config?.device_id === devId) {
-      setConfig({ ...config, rgb_enabled: enabled, rgb_mode: mode, rgb_color: color, rgb_brightness: brightness });
-    }
+    setConfig((prev) =>
+      prev?.device_id === devId
+        ? { ...prev, rgb_enabled: enabled, rgb_mode: mode, rgb_color: color, rgb_brightness: brightness }
+        : prev
+    );
     setDevices((prev) =>
       prev.map((d) => (d.id === devId ? { ...d, rgb_enabled: enabled, rgb_color: color } : d))
     );
-    if (rgbTimerRef.current) window.clearTimeout(rgbTimerRef.current);
-    rgbTimerRef.current = window.setTimeout(async () => {
-      const res = await setRgbConfig(devId, enabled, mode, color, brightness);
-      if (res.config && config?.device_id === devId) setConfig(res.config);
-      notify(res.message);
+    const existingTimer = rgbTimersRef.current.get(devId);
+    if (existingTimer) window.clearTimeout(existingTimer);
+    const timer = window.setTimeout(async () => {
+      rgbTimersRef.current.delete(devId);
+      try {
+        const res = await setRgbConfig(devId, enabled, mode, color, brightness);
+        if (res.config) {
+          const updatedCfg = res.config;
+          setConfig((prev) => (prev?.device_id === devId ? updatedCfg : prev));
+        }
+        notify(res.message);
+      } catch (err) {
+        notify(`RGB update failed: ${String(err)}`);
+      }
     }, 100);
+    rgbTimersRef.current.set(devId, timer);
   };
 
   const handleCreateProfile = async () => {
@@ -619,7 +668,7 @@ export default function App() {
       id: "act-rescan",
       group: "Action",
       label: "Rescan USB Hardware",
-      hint: "Ctrl+R",
+      hint: "USB",
       run: () => {
         void refreshAll();
         notify("Hardware rescanned");
@@ -736,9 +785,18 @@ export default function App() {
                 meta: p.locked_dpi ? `${p.locked_dpi} DPI` : undefined,
               }))}
               onChange={async (val) => {
-                await selectProfile(val);
-                setActiveProfileId(val);
-                notify("ACTIVE PROFILE UPDATED");
+                try {
+                  await selectProfile(val);
+                  setActiveProfileId(val);
+                  await refreshAll();
+                  if (selectedDevice && selectedDevice.kind === "mouse") {
+                    const fresh = await getDeviceConfig(selectedDevice.id, selectedDevice.name);
+                    setConfig(fresh);
+                  }
+                  notify("ACTIVE PROFILE UPDATED");
+                } catch (err) {
+                  notify(`Profile switch failed: ${String(err)}`);
+                }
               }}
             />
 
@@ -1026,7 +1084,8 @@ export default function App() {
         {nav === "devices" &&
           selectedDevice &&
           selectedDevice.kind === "mouse" &&
-          config && (
+          config &&
+          config.device_id === selectedDevice.id && (
           <div className="max-w-6xl mx-auto p-8">
             {/* Device Header Bar */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#222226] pb-4 mb-6">
@@ -1755,7 +1814,7 @@ export default function App() {
               <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-[#F2F2F5]">
-                    Tactile v{updateInfo?.current_version ?? "0.1.0"}
+                    Tactile v{updateInfo?.current_version ?? APP_VERSION}
                     {updateInfo?.update_available && (
                       <span className="ml-2 font-mono text-xs text-[#E61919]">
                         → v{updateInfo.latest_version} available
@@ -2059,6 +2118,8 @@ export default function App() {
                     </label>
                     <input
                       type="password"
+                      autoComplete="off"
+                      spellCheck={false}
                       value={gistToken}
                       onChange={(e) => setGistToken(e.target.value)}
                       placeholder="ghp_... or github_pat_..."
@@ -2141,7 +2202,9 @@ export default function App() {
                 </dd>
               </div>
               <div className="p-4 flex items-center justify-between">
-                <dt className="text-[#86868F]">OPENRGB SDK (127.0.0.1:6742)</dt>
+                <dt className="text-[#86868F]">
+                  OPENRGB SDK ({appSettings.openrgb_host}:{appSettings.openrgb_port})
+                </dt>
                 <dd className="text-[#86868F]">
                   {backends?.openrgb.connected
                     ? `ONLINE (${backends.openrgb.controller_count} CONTROLLERS)`
