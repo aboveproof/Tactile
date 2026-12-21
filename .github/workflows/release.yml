@@ -27,7 +27,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Build changelog and publish release notes
+      - name: Build structured release notes and create or update GitHub Release
         id: meta
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -37,7 +37,7 @@ jobs:
           TAG="v${VERSION}"
           if [ "$MAJOR" -lt 1 ]; then
             TITLE="Tactile v${VERSION} (Beta)"
-            STAGE_LINE="> **Beta release:** Versions below \`v1.0.0\` are active beta builds. Report bugs or hardware IDs using the [Issue templates](https://github.com/aboveproof/Tactile/issues/new/choose)."
+            STAGE_LINE="> **Beta build:** Releases below \`v1.0.0\` are active beta builds. Report bugs or missing USB IDs through the [Issue templates](https://github.com/aboveproof/Tactile/issues/new/choose)."
           else
             TITLE="Tactile v${VERSION}"
             STAGE_LINE=""
@@ -48,13 +48,16 @@ jobs:
 
           PREV_TAG=$(git tag --sort=-v:refname | grep -v "^${TAG}$" | head -n 1 || true)
           if [ -n "$PREV_TAG" ]; then
-            CHANGES=$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (\`%h\`)" -n 30)
+            LOG_RANGE="${PREV_TAG}..HEAD"
+            COMPARE_LINE="Full diff: [\`${PREV_TAG}...${TAG}\`](https://github.com/aboveproof/Tactile/compare/${PREV_TAG}...${TAG})"
           else
-            CHANGES=$(git log --no-merges --pretty=format:"- %s (\`%h\`)" -n 20)
+            LOG_RANGE="HEAD"
+            COMPARE_LINE=""
           fi
 
-          if [ -z "$CHANGES" ]; then
-            CHANGES="- Rebuild installers from commit \`$(git rev-parse --short HEAD)\`"
+          RAW_COMMITS=$(git log ${LOG_RANGE} --no-merges --pretty=format:"- %s (\`%h\`)" -n 40)
+          if [ -z "$RAW_COMMITS" ]; then
+            RAW_COMMITS="- Rebuild installers from commit \`$(git rev-parse --short HEAD)\`"
           fi
 
           cat <<EOF > release-notes.md
@@ -62,20 +65,22 @@ jobs:
 
           ${STAGE_LINE}
 
-          Open-source control hub for gaming mice, keyboards, headsets, webcams, and gamepads on Windows, Linux, and macOS.
+          Open-source desktop control hub for gaming mice, headsets, keyboards, webcams, gamepads, audio, and RGB on Windows, Linux, and macOS. One ~10 MB native Rust binary, zero accounts, GPL-3.0.
 
-          ### Changes
-          ${CHANGES}
+          ### Highlights & Changes
+          ${RAW_COMMITS}
+
+          ${COMPARE_LINE}
 
           ### Downloads
-          | Platform | File | Setup note |
+          | Platform | File | Notes |
           | :--- | :--- | :--- |
-          | Windows x64 | \`Tactile_${VERSION}_x64-setup.exe\` | Run the setup file. Close Logitech G HUB if you want Tactile to own HID++ writes. |
-          | Linux x64 | \`Tactile_${VERSION}_amd64.AppImage\`, \`.deb\` | Copy \`linux/99-tactile.rules\` into \`/etc/udev/rules.d/\` once for non-root USB access. |
-          | macOS | \`Tactile_${VERSION}_*.dmg\` | Open the DMG and drag \`Tactile.app\` into Applications. |
+          | **Windows x64** | \`Tactile_${VERSION}_x64-setup.exe\` | Self-contained NSIS setup with embedded WebView2 bootstrapper. Close G HUB / iCUE for exclusive HID writes. |
+          | **Linux x64** | \`Tactile_${VERSION}_amd64.AppImage\`, \`.deb\` | Copy [\`linux/99-tactile.rules\`](https://github.com/aboveproof/Tactile/blob/main/linux/99-tactile.rules) into \`/etc/udev/rules.d/\` once for non-root USB access. |
+          | **macOS** | \`Tactile_${VERSION}_*.dmg\` | Open the DMG and drag \`Tactile.app\` into Applications. |
 
-          ### Update from inside Tactile
-          Open **Settings -> Version & Updates** and click **Install v${VERSION}**. Tactile downloads the installer for your OS, runs it, and relaunches.
+          ### Auto-Update
+          Open **Settings -> Version & Updates** inside Tactile and click **Install v${VERSION}**. Tactile verifies the SHA-256 checksum against \`SHA256SUMS.txt\`, installs the update, and relaunches.
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -144,7 +149,7 @@ jobs:
     needs: [prepare-release, publish-tauri]
     runs-on: ubuntu-latest
     steps:
-      - name: Compute and upload SHA256SUMS.txt
+      - name: Compute SHA256SUMS.txt and embed checksums in Release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.prepare-release.outputs.tag_name }}
@@ -161,3 +166,18 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
           gh release upload "$TAG" SHA256SUMS.txt --repo "$REPO" --clobber
+
+          # Append live SHA-256 verification table directly into the GitHub Release page
+          EXISTING_BODY=$(gh release view "$TAG" --repo "$REPO" --json body -q .body | sed '/### Verification (SHA-256)/,$d')
+          {
+            printf "%s\n\n" "$EXISTING_BODY"
+            echo "### Verification (SHA-256)"
+            echo "<details>"
+            echo "<summary>View installer SHA-256 checksums</summary>"
+            echo ""
+            echo "\`\`\`text"
+            cat SHA256SUMS.txt
+            echo "\`\`\`"
+            echo "</details>"
+          } > ../updated-notes.md
+          gh release edit "$TAG" --repo "$REPO" --notes-file ../updated-notes.md

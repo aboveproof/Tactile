@@ -4,7 +4,10 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use std::io::Read;
 use std::time::Duration;
+
+const MAX_OPENLINKHUB_JSON_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct OpenLinkHubChannel {
@@ -80,6 +83,7 @@ pub fn probe_openlinkhub(port: u16) -> OpenLinkHubStatus {
     let url = format!("{}/api/devices", endpoint);
 
     let agent = ureq::AgentBuilder::new()
+        .redirects(0)
         .timeout_connect(Duration::from_millis(350))
         .timeout_read(Duration::from_millis(600))
         .build();
@@ -97,7 +101,20 @@ pub fn probe_openlinkhub(port: u16) -> OpenLinkHubStatus {
         }
     };
 
-    let Ok(json) = resp.into_json::<Value>() else {
+    let mut body_buf = Vec::new();
+    let read_ok = resp
+        .into_reader()
+        .take(MAX_OPENLINKHUB_JSON_BYTES)
+        .read_to_end(&mut body_buf)
+        .is_ok();
+    let Ok(json) = (if read_ok {
+        serde_json::from_slice::<Value>(&body_buf)
+    } else {
+        Err(serde_json::Error::io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "read failed",
+        )))
+    }) else {
         return OpenLinkHubStatus {
             connected: true,
             endpoint,

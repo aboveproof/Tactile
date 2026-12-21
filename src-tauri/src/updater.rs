@@ -327,38 +327,57 @@ pub fn download_and_install_update(
         return Err("Downloaded update looks incomplete or corrupted".into());
     }
 
-    // Verify SHA-256 against SHA256SUMS.txt published alongside the release if present
+    // Fail-closed SHA-256 verification against SHA256SUMS.txt published alongside the release
     let actual_hash: String = hasher
         .finalize()
         .iter()
         .map(|b| format!("{:02x}", b))
         .collect();
-    if let Some((base_dir, _)) = url.rsplit_once('/') {
-        let sums_url = format!("{}/SHA256SUMS.txt", base_dir);
-        if let Ok(sums_resp) = agent
-            .get(&sums_url)
-            .set("User-Agent", &format!("Tactile/{}", env!("CARGO_PKG_VERSION")))
-            .call()
-        {
-            if let Ok(sums_text) = sums_resp.into_string() {
-                for line in sums_text.lines() {
-                    let mut parts = line.split_whitespace();
-                    if let (Some(expected), Some(fname)) = (parts.next(), parts.next()) {
-                        let clean_f = fname.trim_start_matches('*');
-                        if clean_f.eq_ignore_ascii_case(&clean_name) {
-                            if !expected.eq_ignore_ascii_case(&actual_hash) {
-                                let _ = std::fs::remove_file(&tmp_path);
-                                return Err(format!(
-                                    "SHA-256 verification failed for {} (expected {}, got {})",
-                                    clean_name, expected, actual_hash
-                                ));
-                            }
-                            break;
-                        }
-                    }
+    let (base_dir, _) = url.rsplit_once('/').ok_or_else(|| {
+        let _ = std::fs::remove_file(&tmp_path);
+        "Invalid release asset URL".to_string()
+    })?;
+    let sums_url = format!("{}/SHA256SUMS.txt", base_dir);
+    let sums_resp = agent
+        .get(&sums_url)
+        .set("User-Agent", &format!("Tactile/{}", env!("CARGO_PKG_VERSION")))
+        .call()
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp_path);
+            format!(
+                "Update blocked: could not fetch SHA256SUMS.txt for verification ({})",
+                e
+            )
+        })?;
+    let sums_text = sums_resp.into_string().map_err(|e| {
+        let _ = std::fs::remove_file(&tmp_path);
+        format!("Update blocked: invalid SHA256SUMS.txt payload ({})", e)
+    })?;
+
+    let mut matched_hash = false;
+    for line in sums_text.lines() {
+        let mut parts = line.split_whitespace();
+        if let (Some(expected), Some(fname)) = (parts.next(), parts.next()) {
+            let clean_f = fname.trim_start_matches('*');
+            if clean_f.eq_ignore_ascii_case(&clean_name) {
+                if !expected.eq_ignore_ascii_case(&actual_hash) {
+                    let _ = std::fs::remove_file(&tmp_path);
+                    return Err(format!(
+                        "SHA-256 verification failed for {} (expected {}, got {})",
+                        clean_name, expected, actual_hash
+                    ));
                 }
+                matched_hash = true;
+                break;
             }
         }
+    }
+    if !matched_hash {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!(
+            "Update blocked: {} was not found in SHA256SUMS.txt",
+            clean_name
+        ));
     }
 
     std::fs::rename(&tmp_path, &dest_path)

@@ -24,8 +24,9 @@ const ICUE_PRESETS: Record<string, { label: string; bands10: number[] }> = {
 
 const SWATCHES = ["#E61919", "#0099FF", "#FFFFFF", "#F59E0B", "#10B981", "#A855F7"];
 
-function expand5To10(b5: number[]): number[] {
-  const safe = [0, 1, 2, 3, 4].map((i) => b5[i] ?? 0);
+function normalize10Bands(raw: number[]): number[] {
+  if (raw.length >= 10) return raw.slice(0, 10);
+  const safe = [0, 1, 2, 3, 4].map((i) => raw[i] ?? 0);
   return [
     safe[0],
     safe[0],
@@ -38,10 +39,6 @@ function expand5To10(b5: number[]): number[] {
     Math.round((safe[3] + safe[4]) / 2),
     safe[4],
   ];
-}
-
-function collapse10To5(b10: number[]): number[] {
-  return [b10[0] ?? 0, b10[3] ?? 0, b10[5] ?? 0, b10[7] ?? 0, b10[9] ?? 0];
 }
 
 const PillSwitch: React.FC<{ on: boolean; onClick: () => void; label: string }> = ({
@@ -92,7 +89,7 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
         if (!alive) return;
         setCfg(c);
         const preset = ICUE_PRESETS[c.eq_preset];
-        setBands10(preset ? [...preset.bands10] : expand5To10(c.eq_bands));
+        setBands10(preset ? [...preset.bands10] : normalize10Bands(c.eq_bands));
       })
       .catch((e) => alive && setError(String(e)));
 
@@ -109,28 +106,24 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
   }, [device.id, isCorsair]);
 
   const update = (patch: Partial<HeadsetConfig>) => {
-    setCfg((prev) => {
-      if (!prev) return prev;
-      const next = { ...prev, ...patch };
-      if (saveTimer.current) window.clearTimeout(saveTimer.current);
-      saveTimer.current = window.setTimeout(() => {
-        setHeadsetConfig(device.id, next)
-          .then((res) => notify(res.message))
-          .catch((e) => notify(`Save failed: ${String(e)}`));
-      }, 180);
-      return next;
-    });
+    if (!cfg) return;
+    const next = { ...cfg, ...patch };
+    setCfg(next);
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      setHeadsetConfig(device.id, next)
+        .then((res) => notify(res.message))
+        .catch((e) => notify(`Save failed: ${String(e)}`));
+    }, 180);
   };
 
   const handleBandChange = (idx: number, val: number) => {
-    setBands10((prev) => {
-      const delta = val - prev[idx];
-      const next = linkSliders
-        ? prev.map((v) => Math.max(-12, Math.min(12, v + delta)))
-        : prev.map((v, i) => (i === idx ? val : v));
-      update({ eq_preset: "custom", eq_bands: collapse10To5(next) });
-      return next;
-    });
+    const delta = val - (bands10[idx] ?? 0);
+    const next = linkSliders
+      ? bands10.map((v) => Math.max(-12, Math.min(12, v + delta)))
+      : bands10.map((v, i) => (i === idx ? val : v));
+    setBands10(next);
+    update({ eq_preset: "custom", eq_bands: next });
   };
 
   if (error) {
@@ -351,7 +344,7 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
                   type="button"
                   onClick={() => {
                     setBands10(ICUE_PRESETS.flat.bands10);
-                    update({ eq_preset: "flat", eq_bands: [0, 0, 0, 0, 0] });
+                    update({ eq_preset: "flat", eq_bands: [...ICUE_PRESETS.flat.bands10] });
                   }}
                   title="New flat preset"
                   className="w-7 h-7 rounded-lg accent-bg flex items-center justify-center active:scale-95 transition-transform"
@@ -368,7 +361,7 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
                       key={id}
                       onClick={() => {
                         setBands10([...preset.bands10]);
-                        update({ eq_preset: id, eq_bands: collapse10To5(preset.bands10) });
+                        update({ eq_preset: id, eq_bands: [...preset.bands10] });
                       }}
                       className={`px-3 py-2 rounded-lg flex items-center justify-between cursor-pointer transition-colors ${
                         active
@@ -377,14 +370,16 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
                       }`}
                     >
                       <span className="text-xs font-medium">{preset.label}</span>
-                      <PillSwitch
-                        on={active}
-                        onClick={() => {
-                          setBands10([...preset.bands10]);
-                          update({ eq_preset: id, eq_bands: collapse10To5(preset.bands10) });
-                        }}
-                        label={preset.label}
-                      />
+                      <div onClick={(e) => e.stopPropagation()}>
+                        <PillSwitch
+                          on={active}
+                          onClick={() => {
+                            setBands10([...preset.bands10]);
+                            update({ eq_preset: id, eq_bands: [...preset.bands10] });
+                          }}
+                          label={preset.label}
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -457,7 +452,7 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
                   type="button"
                   onClick={() => {
                     setBands10(ICUE_PRESETS.flat.bands10);
-                    update({ eq_preset: "flat", eq_bands: [0, 0, 0, 0, 0] });
+                    update({ eq_preset: "flat", eq_bands: [...ICUE_PRESETS.flat.bands10] });
                   }}
                   className="h-7 px-3 rounded-lg bg-[var(--bg-elevated)] hover:bg-[#24242C] border border-[var(--border-hairline)] font-mono text-[10px] text-[var(--fg-secondary)] hover:text-[var(--fg-primary)] inline-flex items-center gap-1.5"
                 >
@@ -615,9 +610,12 @@ export const HeadsetView: React.FC<HeadsetViewProps> = ({ device, onBack, notify
                   min={0}
                   max={120}
                   value={cfg.auto_off_minutes}
-                  onChange={(e) =>
-                    update({ auto_off_minutes: Math.max(0, Math.min(120, Number(e.target.value))) })
-                  }
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    if (Number.isFinite(n)) {
+                      update({ auto_off_minutes: Math.max(0, Math.min(120, Math.round(n))) });
+                    }
+                  }}
                   className="w-20 h-8 px-2.5 rounded-lg bg-[var(--bg-root)] border border-[var(--border-hairline)] font-mono text-xs text-center tabular"
                 />
               </div>

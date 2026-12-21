@@ -29,6 +29,12 @@ pub fn sample_screen_ambient_hex() -> Result<String, String> {
             bi_clr_important: u32,
         }
 
+        #[repr(C)]
+        struct BitmapInfo {
+            header: BitmapInfoHeader,
+            colors: [u32; 1],
+        }
+
         #[link(name = "user32")]
         extern "system" {
             fn GetSystemMetrics(nIndex: i32) -> i32;
@@ -63,7 +69,7 @@ pub fn sample_screen_ambient_hex() -> Result<String, String> {
                 start: u32,
                 cLines: u32,
                 lpvBits: *mut c_void,
-                lpbmi: *mut BitmapInfoHeader,
+                lpbmi: *mut BitmapInfo,
                 usage: u32,
             ) -> i32;
         }
@@ -93,21 +99,39 @@ pub fn sample_screen_ambient_hex() -> Result<String, String> {
             }
 
             let old_obj = SelectObject(mem_dc, bmp);
+            if old_obj.is_null() {
+                DeleteObject(bmp);
+                DeleteDC(mem_dc);
+                ReleaseDC(std::ptr::null_mut(), screen_dc);
+                return Err("SelectObject failed".into());
+            }
             SetStretchBltMode(mem_dc, HALFTONE);
-            StretchBlt(mem_dc, 0, 0, W, H, screen_dc, 0, 0, sw, sh, SRCCOPY);
+            let blt_ok = StretchBlt(mem_dc, 0, 0, W, H, screen_dc, 0, 0, sw, sh, SRCCOPY);
+            // Deselect bitmap BEFORE calling GetDIBits per Win32 GDI spec
+            SelectObject(mem_dc, old_obj);
 
-            let mut bmi = BitmapInfoHeader {
-                bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
-                bi_width: W,
-                bi_height: -H, // top-down
-                bi_planes: 1,
-                bi_bit_count: 32,
-                bi_compression: 0,
-                bi_size_image: 0,
-                bi_x_pels_per_meter: 0,
-                bi_y_pels_per_meter: 0,
-                bi_clr_used: 0,
-                bi_clr_important: 0,
+            if blt_ok == 0 {
+                DeleteObject(bmp);
+                DeleteDC(mem_dc);
+                ReleaseDC(std::ptr::null_mut(), screen_dc);
+                return Err("StretchBlt failed (desktop locked or inaccessible)".into());
+            }
+
+            let mut bmi = BitmapInfo {
+                header: BitmapInfoHeader {
+                    bi_size: std::mem::size_of::<BitmapInfoHeader>() as u32,
+                    bi_width: W,
+                    bi_height: -H, // top-down
+                    bi_planes: 1,
+                    bi_bit_count: 32,
+                    bi_compression: 0,
+                    bi_size_image: 0,
+                    bi_x_pels_per_meter: 0,
+                    bi_y_pels_per_meter: 0,
+                    bi_clr_used: 0,
+                    bi_clr_important: 0,
+                },
+                colors: [0],
             };
 
             let mut pixels = vec![0u8; (W * H * 4) as usize];
@@ -121,7 +145,6 @@ pub fn sample_screen_ambient_hex() -> Result<String, String> {
                 DIB_RGB_COLORS,
             );
 
-            SelectObject(mem_dc, old_obj);
             DeleteObject(bmp);
             DeleteDC(mem_dc);
             ReleaseDC(std::ptr::null_mut(), screen_dc);

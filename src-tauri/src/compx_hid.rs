@@ -34,39 +34,31 @@ fn build_compx_packet(cmd: u8, addr: u16, data: &[u8]) -> [u8; 17] {
 
 fn open_compx_device(vid: u16, pid: u16) -> Result<HidDevice, String> {
     let api = HidApi::new().map_err(|e| format!("HID init failed: {}", e))?;
-    let mut fallback = None;
     for info in api.device_list() {
-        if info.vendor_id() != vid || info.product_id() != pid {
-            continue;
-        }
-        if info.usage_page() >= 0xFF00 {
+        if info.vendor_id() == vid && info.product_id() == pid && info.usage_page() >= 0xFF00 {
             if let Ok(dev) = info.open_device(&api) {
                 return Ok(dev);
             }
         }
-        if fallback.is_none() {
-            fallback = Some(info.path().to_owned());
-        }
-    }
-    if let Some(path) = fallback {
-        if let Ok(dev) = api.open_path(&path) {
-            return Ok(dev);
-        }
     }
     Err(format!(
-        "Compx HID control interface not accessible for {:04X}:{:04X}",
+        "Compx vendor HID control interface not accessible for {:04X}:{:04X}",
         vid, pid
     ))
 }
 
-fn send_compx(vid: u16, pid: u16, cmd: u8, addr: u16, data: &[u8]) -> Result<[u8; 17], String> {
-    let dev = open_compx_device(vid, pid)?;
+fn send_on_handle(dev: &HidDevice, cmd: u8, addr: u16, data: &[u8]) -> Result<[u8; 17], String> {
     let pkt = build_compx_packet(cmd, addr, data);
     dev.write(&pkt)
         .map_err(|e| format!("Compx HID write failed: {}", e))?;
     let mut resp = [0u8; 17];
     let _ = dev.read_timeout(&mut resp, 250);
     Ok(resp)
+}
+
+fn send_compx(vid: u16, pid: u16, cmd: u8, addr: u16, data: &[u8]) -> Result<[u8; 17], String> {
+    let dev = open_compx_device(vid, pid)?;
+    send_on_handle(&dev, cmd, addr, data)
 }
 
 /// Write polling rate (125 / 250 / 500 / 1000 / 2000 / 4000 / 8000 Hz) to Compx PAW3395/3950 mouse.
@@ -86,11 +78,17 @@ pub fn apply_compx_polling_rate(vid: u16, pid: u16, hz: u16) -> Result<(), Strin
     Ok(())
 }
 
-/// Write active stage DPI (50..=26000) to Compx PAW3395/3950 sensor register.
-pub fn apply_compx_dpi(vid: u16, pid: u16, dpi: u16) -> Result<(), String> {
+pub fn encode_compx_dpi(dpi: u16) -> (u8, u8) {
     let clamped = dpi.clamp(100, 26000);
-    let step = ((clamped / 50).saturating_sub(1)).min(0xFF) as u8;
-    let hi = ((clamped / 50) >> 8) as u8;
+    let raw = (clamped / 50).saturating_sub(1);
+    let step = (raw & 0xFF) as u8;
+    let hi = ((raw >> 8) & 0xFF) as u8;
+    (step, hi)
+}
+
+/// Write active stage DPI (100..=26000) to Compx PAW3395/3950 sensor register.
+pub fn apply_compx_dpi(vid: u16, pid: u16, dpi: u16) -> Result<(), String> {
+    let (step, hi) = encode_compx_dpi(dpi);
     let chk = 0x55u8.wrapping_sub(step.wrapping_add(step).wrapping_add(hi));
     send_compx(vid, pid, 0x07, 0x000C, &[step, step, hi, chk])?;
     Ok(())
@@ -107,19 +105,20 @@ pub fn apply_compx_sensor_tuning(
     angle_snapping: bool,
     ripple_control: bool,
 ) -> Result<(), String> {
+    let dev = open_compx_device(vid, pid)?;
     let lod_val = if lod_mm <= 1 { 0x01 } else { 0x02 };
     let lod_chk = 0x55u8.wrapping_sub(lod_val);
-    let _ = send_compx(vid, pid, 0x07, 0x000A, &[lod_val, lod_chk]);
+    send_on_handle(&dev, 0x07, 0x000A, &[lod_val, lod_chk])?;
 
     let db = debounce_ms.min(16);
     let db_chk = 0x55u8.wrapping_sub(db);
-    let _ = send_compx(vid, pid, 0x07, 0x00A9, &[db, db_chk]);
+    send_on_handle(&dev, 0x07, 0x00A9, &[db, db_chk])?;
 
     let flags: u8 = (if motion_sync { 0x01 } else { 0 })
         | (if angle_snapping { 0x02 } else { 0 })
         | (if ripple_control { 0x04 } else { 0 });
     let fl_chk = 0x55u8.wrapping_sub(flags);
-    send_compx(vid, pid, 0x07, 0x00AB, &[flags, fl_chk])?;
+    send_on_handle(&dev, 0x07, 0x00AB, &[flags, fl_chk])?;
     Ok(())
 }
 

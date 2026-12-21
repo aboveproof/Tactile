@@ -217,6 +217,12 @@ export default function App() {
   const rgbTimersRef = useRef<Map<string, number>>(new Map());
   const toastIdRef = useRef(1);
   const undoHandlerRef = useRef<() => Promise<void>>(async () => {});
+  const modalStateRef = useRef({ shortcutsOpen: false, paletteOpen: false, hasEditing: false });
+  modalStateRef.current = {
+    shortcutsOpen,
+    paletteOpen,
+    hasEditing: editingDevice !== null,
+  };
 
   const notify = (msg: string) => {
     setStatusLine(msg.toUpperCase());
@@ -325,7 +331,7 @@ export default function App() {
       notify(
         accel
           ? `OS pointer acceleration enabled (speed ${updated.pointer_speed}/20)`
-          : `OS pointer acceleration disabled Â· raw 1:1 (speed ${updated.pointer_speed}/20)`
+          : `OS pointer acceleration disabled · raw 1:1 (speed ${updated.pointer_speed}/20)`
       );
     } catch (err) {
       notify(String(err));
@@ -681,9 +687,9 @@ export default function App() {
         e.preventDefault();
         setShortcutsOpen((o) => !o);
       } else if (e.key === "Escape" && !e.defaultPrevented) {
-        if (shortcutsOpen) setShortcutsOpen(false);
-        else if (paletteOpen) setPaletteOpen(false);
-        else if (editingDevice) setEditingDevice(null);
+        if (modalStateRef.current.shortcutsOpen) setShortcutsOpen(false);
+        else if (modalStateRef.current.paletteOpen) setPaletteOpen(false);
+        else if (modalStateRef.current.hasEditing) setEditingDevice(null);
         else setSelectedDevice(null);
       }
     };
@@ -698,14 +704,23 @@ export default function App() {
     let unlisten: (() => void) | undefined;
     let unlistenProfile: (() => void) | undefined;
     let unlistenUpdate: (() => void) | undefined;
+    let unlistenHotkey: (() => void) | undefined;
     let unlistenHotplug: (() => void) | undefined;
     if ("__TAURI_INTERNALS__" in window) {
       listen<string>("navigate-tab", (e) => {
         const tab = e.payload as NavTab;
         if (
-          ["devices", "profiles", "macros", "tools", "monitor", "audio", "rgb", "system"].includes(
-            tab
-          )
+          [
+            "devices",
+            "profiles",
+            "macros",
+            "tools",
+            "monitor",
+            "audio",
+            "rgb",
+            "supported",
+            "system",
+          ].includes(tab)
         ) {
           setNav(tab);
           if (tab !== "devices") setSelectedDevice(null);
@@ -729,7 +744,6 @@ export default function App() {
         if (cancelled) fn();
         else unlistenUpdate = fn;
       });
-      let unlistenHotkey: (() => void) | undefined;
       listen<string>("global-hotkey-triggered", (e) => {
         notify(e.payload);
         void refreshAll();
@@ -744,7 +758,6 @@ export default function App() {
         if (cancelled) fn();
         else unlistenHotplug = fn;
       });
-      void unlistenHotkey;
     }
     return () => {
       cancelled = true;
@@ -754,6 +767,7 @@ export default function App() {
       if (unlisten) unlisten();
       if (unlistenProfile) unlistenProfile();
       if (unlistenUpdate) unlistenUpdate();
+      if (unlistenHotkey) unlistenHotkey();
       if (unlistenHotplug) unlistenHotplug();
       rgbTimersRef.current.forEach((t) => window.clearTimeout(t));
       rgbTimersRef.current.clear();
@@ -762,6 +776,7 @@ export default function App() {
 
   const openDevice = async (dev: DeviceSummary) => {
     const reqId = ++openReqRef.current;
+    setSniperActive(false);
     setConfig(null);
     setSelectedDevice(dev);
     try {
@@ -1282,7 +1297,7 @@ export default function App() {
                         </h2>
                         <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-[#8C8C96] mt-1 tabular">
                           {dev.vendor_id.toString(16).toUpperCase().padStart(4, "0")}:
-                          {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} Â·{" "}
+                          {dev.product_id.toString(16).toUpperCase().padStart(4, "0")} ·{" "}
                           {dev.connected ? "USB Live" : "Offline"}
                         </p>
                       </div>
@@ -1324,20 +1339,20 @@ export default function App() {
                             <span className="text-[#F2F2F5] font-semibold">
                               {dev.battery_percent != null ? `${dev.battery_percent}%` : dev.kind === "microphone" ? "MIC" : "AUDIO"}
                             </span>{" "}
-                            Â· {dev.wireless ? "WIRELESS" : "USB"}
+                            · {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : dev.kind === "camera" ? (
                           <span>
-                            <span className="text-[#F2F2F5] font-semibold">CAMERA</span> Â· UVC LIVE
+                            <span className="text-[#F2F2F5] font-semibold">CAMERA</span> · UVC LIVE
                           </span>
                         ) : dev.kind === "gamepad" ? (
                           <span>
-                            <span className="text-[#F2F2F5] font-semibold">GAMEPAD</span> Â·{" "}
+                            <span className="text-[#F2F2F5] font-semibold">GAMEPAD</span> ·{" "}
                             {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : dev.kind === "keyboard" ? (
                           <span>
-                            <span className="text-[#F2F2F5] font-semibold">KEYBOARD</span> Â·{" "}
+                            <span className="text-[#F2F2F5] font-semibold">KEYBOARD</span> ·{" "}
                             {dev.wireless ? "WIRELESS" : "USB"}
                           </span>
                         ) : (
@@ -1440,11 +1455,17 @@ export default function App() {
               config={config}
               macros={macros}
               osMouse={osMouse}
-              canUndo={undoStack.length > 0}
+              canUndo={
+                undoStack.length > 0 &&
+                undoStack[undoStack.length - 1].device_id === selectedDevice.id
+              }
               dpiStep={appSettings.dpi_step || 50}
               sniperDpi={sniperDpi}
               sniperActive={sniperActive}
-              onBack={() => setSelectedDevice(null)}
+              onBack={() => {
+                setSniperActive(false);
+                setSelectedDevice(null);
+              }}
               onUndo={() => void handleUndoConfig()}
               onFactoryReset={() => void handleFactoryResetDevice()}
               onLock800={() => void handleLock800Dpi()}
@@ -1563,7 +1584,7 @@ export default function App() {
                         )}
                       </div>
                       <p className="font-mono text-xs text-[#9A9AA6] tabular">
-                        {p.locked_dpi ? `${p.locked_dpi} DPI` : "Multi-stage"} Â· {p.polling_rate} Hz Â·{" "}
+                        {p.locked_dpi ? `${p.locked_dpi} DPI` : "Multi-stage"} · {p.polling_rate} Hz ·{" "}
                         {p.disable_dpi_buttons ? "DPI keys off" : "DPI keys on"}
                       </p>
                       {p.app_match && (
@@ -1792,7 +1813,7 @@ export default function App() {
             <div className="flex items-end justify-between border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#6E6E78]">
-                  SYSTEM MIXER Â· PIPEWIRE + EASYEFFECTS DSP
+                  SYSTEM MIXER · PIPEWIRE + EASYEFFECTS DSP
                 </p>
                 <h1 className="text-2xl font-semibold uppercase tracking-[-0.02em] mt-1 flex items-center gap-3">
                   <IconWaveform className="w-5 h-5" />
@@ -2035,7 +2056,7 @@ export default function App() {
             <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#222226] pb-4">
               <div>
                 <p className="font-mono text-[11px] uppercase tracking-[0.1em] text-[#8C8C96]">
-                  SDK TCP Bridge Â· {appSettings.openrgb_host}:{appSettings.openrgb_port}
+                  SDK TCP Bridge · {appSettings.openrgb_host}:{appSettings.openrgb_port}
                 </p>
                 <h1 className="text-2xl font-semibold tracking-[-0.02em] mt-1">OpenRGB</h1>
               </div>
@@ -2140,7 +2161,7 @@ export default function App() {
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[#F2F2F5] truncate">{ctrl.name}</p>
                       <p className="font-mono text-[11px] text-[#8C8C96] mt-0.5 tabular">
-                        #{ctrl.index} Â· {ctrl.device_type} Â· {ctrl.led_count} LEDs
+                        #{ctrl.index} · {ctrl.device_type} · {ctrl.led_count} LEDs
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -2597,6 +2618,7 @@ export default function App() {
                       try {
                         const savedId = await pushCloudGist(gistToken, gistId.trim() || null);
                         setGistId(savedId);
+                        setGistToken("");
                         notify(`Pushed config to Gist ${savedId.slice(0, 8)}`);
                       } catch (err) {
                         notify(String(err));
@@ -2615,6 +2637,7 @@ export default function App() {
                       setSyncingGist(true);
                       try {
                         const msg = await pullCloudGist(gistToken, gistId.trim());
+                        setGistToken("");
                         await refreshAll();
                         notify(msg);
                       } catch (err) {
@@ -2751,7 +2774,7 @@ export default function App() {
             <div className="p-5 space-y-2.5 font-mono text-xs">
               {[
                 ["Ctrl+K", "Open Command Palette"],
-                ["Ctrl+1..8", "Switch primary tabs"],
+                ["Ctrl+1..9", "Switch primary tabs"],
                 ["Ctrl+Z", "Undo last mouse hardware change"],
                 ["Shift+?", "Toggle this shortcuts panel"],
                 ["Double-click header", "Maximize or restore window"],
@@ -2820,7 +2843,7 @@ export default function App() {
                 : `Install v${updateInfo.latest_version}`}
             </button>
           )}
-          <span>Tactile v{updateInfo?.current_version || liveVersion} Â· GPL-3.0</span>
+          <span>Tactile v{updateInfo?.current_version || liveVersion} · GPL-3.0</span>
         </div>
       </footer>
     </div>

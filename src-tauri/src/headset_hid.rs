@@ -26,40 +26,44 @@ fn open_vendor_headset(vid: u16, pid: u16) -> Result<HidDevice, String> {
 }
 
 /// Parse SteelSeries Arctis/Nova battery response byte into 0..=100%.
-pub fn parse_arctis_battery(resp: &[u8]) -> Option<u8> {
+/// `is_bar_scale` is true for Nova 7 / 7+ packets (0..=4 bars) and false for Arctis 7 (0..=100%).
+pub fn parse_arctis_battery(resp: &[u8], is_bar_scale: bool) -> Option<u8> {
     if resp.len() < 4 {
         return None;
     }
-    // Arctis 7: byte[2] is 0..=100; Nova 7 / 7+: byte[2] is 0..=4 level or 0..=100%
     let raw = resp[2];
     if raw == 0 {
         return None;
     }
-    if raw <= 4 {
-        return Some(raw.saturating_mul(25).min(100));
+    if is_bar_scale {
+        if raw <= 4 {
+            return Some(raw.saturating_mul(25).min(100));
+        }
+        return if raw <= 100 { Some(raw) } else { None };
     }
     if raw <= 100 {
-        return Some(raw);
+        Some(raw)
+    } else {
+        None
     }
-    None
 }
 
 /// Query live battery percentage from supported SteelSeries Arctis / Nova wireless headsets.
 pub fn read_steelseries_headset_battery(pid: u16) -> Result<u8, String> {
     let dev = open_vendor_headset(STEELSERIES_VID, pid)?;
-    // Arctis 7 / Pro Wireless battery request (0x06 0x18)
+    // Arctis 7 / Pro Wireless battery request (0x06 0x18) -> 0..=100%
     let mut pkt = [0u8; 32];
     pkt[0] = 0x06;
     pkt[1] = 0x18;
     if dev.write(&pkt).is_ok() {
         let mut resp = [0u8; 32];
         if let Ok(n) = dev.read_timeout(&mut resp, 250) {
-            if let Some(pct) = parse_arctis_battery(&resp[..n]) {
+            if let Some(pct) = parse_arctis_battery(&resp[..n], false) {
                 return Ok(pct);
             }
         }
     }
-    // Nova 7 / Arctis 7+ battery request (0x00 0xB0)
+    // Nova 7 / Arctis 7+ battery request (0x00 0xB0) -> 0..=4 bar scale
     let mut nova_pkt = [0u8; 65];
     nova_pkt[0] = 0x00;
     nova_pkt[1] = 0xB0;
@@ -69,7 +73,7 @@ pub fn read_steelseries_headset_battery(pid: u16) -> Result<u8, String> {
     let n = dev
         .read_timeout(&mut resp, 250)
         .map_err(|e| format!("SteelSeries battery read failed: {}", e))?;
-    parse_arctis_battery(&resp[..n]).ok_or_else(|| "Headset battery not reported".into())
+    parse_arctis_battery(&resp[..n], true).ok_or_else(|| "Headset battery not reported".into())
 }
 
 /// Write hardware sidetone (0..=100) to supported SteelSeries Arctis / Nova headsets.

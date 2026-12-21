@@ -146,6 +146,9 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
   const [editingStageIdx, setEditingStageIdx] = useState<number | null>(null);
   const [editingDpiText, setEditingDpiText] = useState("");
   const [showHighHz, setShowHighHz] = useState(config.polling_rate > 1000);
+  const [draftDpi, setDraftDpi] = useState<number | null>(null);
+  const [draftDebounce, setDraftDebounce] = useState<number | null>(null);
+  const [draftOsSpeed, setDraftOsSpeed] = useState<number | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
 
   const imgSrc =
@@ -404,7 +407,7 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     <div className="flex items-center justify-between text-xs">
                       <span className="text-[var(--fg-secondary)]">Click Debounce</span>
                       <span className="font-mono text-[11px] tabular text-[var(--fg-primary)]">
-                        {config.debounce_ms ?? 4} ms
+                        {draftDebounce ?? config.debounce_ms ?? 4} ms
                       </span>
                     </div>
                     <input
@@ -412,8 +415,18 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                       min={0}
                       max={16}
                       step={1}
-                      value={config.debounce_ms ?? 4}
-                      onChange={(e) => onSensorTuning({ debounce_ms: Number(e.target.value) })}
+                      value={draftDebounce ?? config.debounce_ms ?? 4}
+                      onChange={(e) => setDraftDebounce(Number(e.target.value))}
+                      onPointerUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftDebounce(null);
+                        onSensorTuning({ debounce_ms: v });
+                      }}
+                      onKeyUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftDebounce(null);
+                        onSensorTuning({ debounce_ms: v });
+                      }}
                       className="hw-slider"
                     />
                   </div>
@@ -463,7 +476,8 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                     <div className="flex items-center justify-between font-mono text-[10px] text-[var(--fg-muted)] tabular">
                       <span>OS Speed</span>
                       <span>
-                        {osMouse.pointer_speed}/20 {osMouse.pointer_speed === 10 ? "(6/11)" : ""}
+                        {draftOsSpeed ?? osMouse.pointer_speed}/20{" "}
+                        {(draftOsSpeed ?? osMouse.pointer_speed) === 10 ? "(6/11)" : ""}
                       </span>
                     </div>
                     <input
@@ -471,10 +485,18 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                       min={1}
                       max={20}
                       step={1}
-                      value={osMouse.pointer_speed}
-                      onChange={(e) =>
-                        onUpdateOsMouse(osMouse.enhance_pointer_precision, Number(e.target.value))
-                      }
+                      value={draftOsSpeed ?? osMouse.pointer_speed}
+                      onChange={(e) => setDraftOsSpeed(Number(e.target.value))}
+                      onPointerUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftOsSpeed(null);
+                        onUpdateOsMouse(osMouse.enhance_pointer_precision, v);
+                      }}
+                      onKeyUp={(e) => {
+                        const v = Number((e.target as HTMLInputElement).value);
+                        setDraftOsSpeed(null);
+                        onUpdateOsMouse(osMouse.enhance_pointer_precision, v);
+                      }}
                       className="hw-slider"
                     />
                   </div>
@@ -588,7 +610,11 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                               type="button"
                               onClick={() => {
                                 const next = config.dpi_stages.filter((_, i) => i !== idx);
-                                onDpiStagesChange(next, Math.min(config.active_stage, next.length - 1));
+                                const nextActive =
+                                  idx < config.active_stage
+                                    ? Math.max(0, config.active_stage - 1)
+                                    : Math.min(config.active_stage, next.length - 1);
+                                onDpiStagesChange(next, nextActive);
                               }}
                               className="absolute top-6 font-mono text-[9px] text-[var(--fg-muted)] hover:text-[#E61919]"
                             >
@@ -609,17 +635,26 @@ export const MouseStudio: React.FC<MouseStudioProps> = ({
                         Active Stage Fine Tune
                       </span>
                       <span className="font-mono text-sm font-semibold tabular text-[var(--fg-primary)]">
-                        {config.dpi_stages[config.active_stage] ?? 800} DPI
+                        {draftDpi ?? config.dpi_stages[config.active_stage] ?? 800} DPI
                       </span>
                     </div>
                     <input
                       type="range"
                       min={100}
-                      max={6400}
+                      max={Math.max(6400, config.dpi_stages[config.active_stage] ?? 800)}
                       step={dpiStep || 50}
-                      value={config.dpi_stages[config.active_stage] ?? 800}
-                      onChange={(e) => {
-                        const val = Number(e.target.value);
+                      value={draftDpi ?? config.dpi_stages[config.active_stage] ?? 800}
+                      onChange={(e) => setDraftDpi(Number(e.target.value))}
+                      onPointerUp={(e) => {
+                        const val = Number((e.target as HTMLInputElement).value);
+                        setDraftDpi(null);
+                        const next = [...config.dpi_stages];
+                        next[config.active_stage] = val;
+                        onDpiStagesChange(next, config.active_stage);
+                      }}
+                      onKeyUp={(e) => {
+                        const val = Number((e.target as HTMLInputElement).value);
+                        setDraftDpi(null);
                         const next = [...config.dpi_stages];
                         next[config.active_stage] = val;
                         onDpiStagesChange(next, config.active_stage);

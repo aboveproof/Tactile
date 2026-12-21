@@ -292,21 +292,38 @@ fn list_global_hotkeys_cmd() -> Vec<GlobalHotkeyBinding> {
 }
 
 #[tauri::command]
-async fn sample_screen_ambient_cmd() -> Result<String, String> {
+async fn sample_screen_ambient_cmd(window: tauri::Window) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
     tauri::async_runtime::spawn_blocking(sample_screen_ambient_hex)
         .await
         .map_err(|e| format!("Screen sync failed: {}", e))?
 }
 
 #[tauri::command]
-async fn set_app_audio_volume_cmd(session_id: String, percent: u8) -> Result<String, String> {
+async fn set_app_audio_volume_cmd(
+    window: tauri::Window,
+    session_id: String,
+    percent: u8,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
     tauri::async_runtime::spawn_blocking(move || set_app_audio_volume(&session_id, percent))
         .await
         .map_err(|e| format!("App volume failed: {}", e))?
 }
 
 #[tauri::command]
-async fn set_app_audio_mute_cmd(session_id: String, muted: bool) -> Result<String, String> {
+async fn set_app_audio_mute_cmd(
+    window: tauri::Window,
+    session_id: String,
+    muted: bool,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
     tauri::async_runtime::spawn_blocking(move || set_app_audio_mute(&session_id, muted))
         .await
         .map_err(|e| format!("App mute failed: {}", e))?
@@ -319,9 +336,13 @@ fn get_os_mouse_settings_cmd() -> OsMouseSettings {
 
 #[tauri::command]
 fn set_os_mouse_settings_cmd(
+    window: tauri::Window,
     enhance_pointer_precision: bool,
     pointer_speed: u32,
 ) -> Result<OsMouseSettings, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
     set_os_mouse_settings(enhance_pointer_precision, pointer_speed)
 }
 
@@ -338,15 +359,20 @@ fn reset_device_config(
     device_id: String,
     name: String,
 ) -> Result<ActionResult, String> {
-    let clean = default_device_config(&device_id, &name);
+    let clean_id: String = device_id.trim().chars().take(64).collect();
+    if clean_id.is_empty() {
+        return Err("Invalid device ID".into());
+    }
+    let clean = default_device_config(&clean_id, &name);
     {
         let mut store = state.lock_store();
-        store.device_configs.insert(device_id.clone(), clean.clone());
+        store.device_configs.insert(clean_id.clone(), clean.clone());
+        store.sanitize();
         let _ = save_store(&store);
     }
 
     let mut hw = false;
-    if let Some(pid) = device_id
+    if let Some(pid) = clean_id
         .strip_prefix("logitech-")
         .and_then(|hex| u16::from_str_radix(hex, 16).ok())
     {
@@ -378,28 +404,51 @@ async fn get_system_telemetry() -> Result<SystemTelemetry, String> {
 }
 
 #[tauri::command]
-fn play_macro(steps: Vec<MacroStep>) -> Result<String, String> {
+fn play_macro(window: tauri::Window, steps: Vec<MacroStep>) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
     play_macro_steps(steps)
 }
 
 #[tauri::command]
-fn get_audio_mixer_cmd() -> AudioMixerState {
-    get_audio_mixer()
+async fn get_audio_mixer_cmd() -> Result<AudioMixerState, String> {
+    tauri::async_runtime::spawn_blocking(get_audio_mixer)
+        .await
+        .map_err(|e| format!("Audio mixer error: {}", e))
 }
 
 #[tauri::command]
-fn set_system_volume_cmd(percent: u8) -> Result<String, String> {
-    set_system_volume(percent)
+async fn set_system_volume_cmd(window: tauri::Window, percent: u8) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || set_system_volume(percent))
+        .await
+        .map_err(|e| format!("Volume update failed: {}", e))?
 }
 
 #[tauri::command]
-fn toggle_system_mute_cmd() -> Result<String, String> {
-    toggle_system_mute()
+async fn toggle_system_mute_cmd(window: tauri::Window) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
+    tauri::async_runtime::spawn_blocking(toggle_system_mute)
+        .await
+        .map_err(|e| format!("Mute toggle failed: {}", e))?
 }
 
 #[tauri::command]
-fn set_default_audio_endpoint_cmd(endpoint_id: String) -> Result<String, String> {
-    set_default_audio_endpoint(&endpoint_id)
+async fn set_default_audio_endpoint_cmd(
+    window: tauri::Window,
+    endpoint_id: String,
+) -> Result<String, String> {
+    if window.label() != "main" {
+        return Err("Unauthorized window".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || set_default_audio_endpoint(&endpoint_id))
+        .await
+        .map_err(|e| format!("Endpoint switch failed: {}", e))?
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -1517,6 +1566,23 @@ fn set_headset_config(
                 config,
             });
         }
+    } else if let Some((vid, pid)) = parse_usb_vid_pid(&id) {
+        if vid == HS_STEELSERIES_VID {
+            let sidetone_changed = prev
+                .as_ref()
+                .map(|p| p.sidetone != config.sidetone)
+                .unwrap_or(true);
+            if sidetone_changed {
+                if let Ok(msg) = apply_steelseries_sidetone(pid, config.sidetone) {
+                    return Ok(HeadsetActionResult {
+                        ok: true,
+                        message: msg,
+                        hardware_applied: true,
+                        config,
+                    });
+                }
+            }
+        }
     }
 
     Ok(HeadsetActionResult {
@@ -2149,9 +2215,18 @@ mod unit_tests {
 
     #[test]
     fn test_headset_arctis_battery_parser() {
-        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 85, 0x00]), Some(85));
-        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 4, 0x00]), Some(100));
-        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 0, 0x00]), None);
+        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 85, 0x00], false), Some(85));
+        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 3, 0x00], false), Some(3));
+        assert_eq!(headset_hid::parse_arctis_battery(&[0x00, 0xB0, 4, 0x00], true), Some(100));
+        assert_eq!(headset_hid::parse_arctis_battery(&[0x06, 0x18, 0, 0x00], false), None);
+    }
+
+    #[test]
+    fn test_compx_high_dpi_encoding() {
+        assert_eq!(compx_hid::encode_compx_dpi(800), (15, 0));
+        assert_eq!(compx_hid::encode_compx_dpi(12800), (255, 0));
+        assert_eq!(compx_hid::encode_compx_dpi(12850), (0, 1));
+        assert_eq!(compx_hid::encode_compx_dpi(26000), (7, 2));
     }
 
     #[test]

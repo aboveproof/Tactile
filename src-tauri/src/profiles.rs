@@ -120,7 +120,7 @@ impl Default for HeadsetConfig {
 
 impl HeadsetConfig {
     pub fn sanitize(&mut self) {
-        self.eq_bands.resize(5, 0);
+        self.eq_bands.resize(10, 0);
         for b in &mut self.eq_bands {
             *b = (*b).clamp(-12, 12);
         }
@@ -289,12 +289,21 @@ impl AppStore {
             if let Some(dpi) = p.locked_dpi {
                 p.locked_dpi = Some(dpi.clamp(100, 25600));
             }
-            if !matches!(p.polling_rate, 125 | 250 | 500 | 1000) {
+            if !matches!(p.polling_rate, 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000) {
                 p.polling_rate = 1000;
             }
         }
         if !self.profiles.iter().any(|p| p.id == self.active_profile_id) {
             self.active_profile_id = self.profiles[0].id.clone();
+        }
+        // Bound device_configs map size and key length to prevent unbounded disk growth
+        self.device_configs.retain(|k, _| !k.is_empty() && k.len() <= 64);
+        if self.device_configs.len() > 64 {
+            let mut keys: Vec<String> = self.device_configs.keys().cloned().collect();
+            keys.sort();
+            for k in keys.into_iter().skip(64) {
+                self.device_configs.remove(&k);
+            }
         }
         for cfg in self.device_configs.values_mut() {
             if cfg.dpi_stages.is_empty() {
@@ -305,7 +314,7 @@ impl AppStore {
                 *d = (*d).clamp(100, 25600);
             }
             cfg.active_stage = cfg.active_stage.min(cfg.dpi_stages.len() - 1);
-            if !matches!(cfg.polling_rate, 125 | 250 | 500 | 1000) {
+            if !matches!(cfg.polling_rate, 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000) {
                 cfg.polling_rate = 1000;
             }
             cfg.onboard_slot = cfg.onboard_slot.clamp(1, 5);
